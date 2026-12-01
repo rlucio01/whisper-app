@@ -294,6 +294,11 @@ function App() {
     error: "Erro",
   };
 
+  const isBusy =
+    status === "loading_model" ||
+    status === "transcribing" ||
+    status === "formatting";
+
   const showRawSeparately =
     rawTranscript && formattedText && rawTranscript !== formattedText;
 
@@ -430,8 +435,24 @@ function App() {
         )}
 
         <section className={`status status-${status}`}>
-          <div className="status-dot" />
-          <span>{statusLabel[status]}</span>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            <div className="status-dot" />
+            <span>{statusLabel[status]}</span>
+          </div>
+          <button
+            type="button"
+            className={`btn-small ${status === "recording" ? "btn-danger" : "btn-primary"}`}
+            disabled={isBusy}
+            onClick={() => {
+              if (status === "recording") {
+                invoke("stop_recording").catch(console.error);
+              } else {
+                invoke("start_recording").catch(console.error);
+              }
+            }}
+          >
+            {status === "recording" ? "Parar gravação" : "Gravar agora"}
+          </button>
         </section>
 
         {platformStatus && platformStatus.warnings.length > 0 && !dismissedWarnings && (
@@ -564,6 +585,7 @@ function App() {
               <button
                 type="button"
                 className={`btn-small ${status === "recording" ? "btn-danger" : "btn-secondary"}`}
+                disabled={isBusy}
                 onClick={() => {
                   textareaRef.current?.focus();
                   if (status === "recording") {

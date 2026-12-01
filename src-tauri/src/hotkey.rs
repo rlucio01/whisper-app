@@ -834,6 +834,9 @@ fn do_toggle_translation<R: Runtime>(app: &AppHandle<R>) {
 pub fn begin_recording<R: Runtime>(app: &AppHandle<R>) {
     if let Some(state) = app.try_state::<SharedRecordingActive>() {
         if let Ok(mut active) = state.lock() {
+            if *active {
+                return;
+            }
             *active = true;
         }
     }

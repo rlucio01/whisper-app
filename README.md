@@ -128,7 +128,7 @@ winget upgrade rlucio01.WhisperApp
 
 #### Opcao B: Instalador Manual (.exe ou .msi)
 
-1. Baixe o instalador `whisper_app_1.4.2_x64-setup.exe` (ou `whisper_app_1.4.2_x64_en-US.msi`) na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+1. Baixe o instalador `whisper_app_1.4.3_x64-setup.exe` (ou `whisper_app_1.4.3_x64_en-US.msi`) na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 2. Execute o instalador baixado e siga as instrucoes na tela.
 3. Abra o Whisper App pelo Menu Iniciar.
 
@@ -154,12 +154,12 @@ DEB_URL=$(curl -fsSL https://api.github.com/repos/rlucio01/whisper-app/releases/
 
 #### Opcao B: Instalacao manual do pacote .deb
 
-1. Baixe o arquivo `whisper_app_1.4.2_amd64.deb` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+1. Baixe o arquivo `whisper_app_1.4.3_amd64.deb` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 2. Abra o terminal na pasta onde fez o download e execute:
 
 ```bash
 sudo apt update
-sudo apt install ./whisper_app_1.4.2_amd64.deb
+sudo apt install ./whisper_app_1.4.3_amd64.deb
 ```
 
 *(O comando `apt install ./arquivo.deb` instala automaticamente as bibliotecas necessarias e recomendadas, como `libwebkit2gtk-4.1-0`, `libayatana-appindicator3-1` e `wl-clipboard`).*
@@ -180,14 +180,14 @@ O formato AppImage roda diretamente sem necessidade de instalacao em qualquer di
 
 #### Passo 1: Baixar o .AppImage
 
-Baixe o arquivo `whisper_app_1.4.2_amd64.AppImage` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+Baixe o arquivo `whisper_app_1.4.3_amd64.AppImage` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 
 #### Passo 2: Conceder permissao de execucao
 
 Abra o terminal e execute:
 
 ```bash
-chmod +x whisper_app_1.4.2_amd64.AppImage
+chmod +x whisper_app_1.4.3_amd64.AppImage
 ```
 
 Ou clique com o botao direito no arquivo, va em **Propriedades -> Permissoes** e marque a opcao **Permitir execucao do arquivo como programa**.
@@ -197,7 +197,7 @@ Ou clique com o botao direito no arquivo, va em **Propriedades -> Permissoes** e
 Execute com um duplo clique no arquivo ou via terminal:
 
 ```bash
-./whisper_app_1.4.2_amd64.AppImage
+./whisper_app_1.4.3_amd64.AppImage
 ```
 
 > **Compatibilidade Linux (X11 vs Wayland):**
@@ -213,7 +213,7 @@ O Whisper App possui suporte nativo para computadores Apple (M1, M2, M3, M4 e pr
 
 #### Passo 1: Baixar a imagem .dmg
 
-Baixe o instalador `whisper_app_1.4.2_aarch64.dmg` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+Baixe o instalador `whisper_app_1.4.3_aarch64.dmg` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 
 #### Passo 2: Instalar no sistema
 

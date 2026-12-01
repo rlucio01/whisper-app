@@ -637,6 +637,44 @@ fn run_parakeet_inference<R: Runtime>(
 
     if let Some(parent) = cli_path.parent() {
         cmd.current_dir(parent);
+
+        #[cfg(target_os = "linux")]
+        {
+            let mut lib_paths = vec![parent.to_path_buf()];
+            if let Some(grand) = parent.parent() {
+                let lib_dir = grand.join("lib");
+                if lib_dir.exists() {
+                    lib_paths.push(lib_dir);
+                }
+            }
+            if let Ok(existing) = std::env::var("LD_LIBRARY_PATH") {
+                if !existing.is_empty() {
+                    lib_paths.push(PathBuf::from(existing));
+                }
+            }
+            if let Ok(joined) = std::env::join_paths(lib_paths) {
+                cmd.env("LD_LIBRARY_PATH", joined);
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let mut lib_paths = vec![parent.to_path_buf()];
+            if let Some(grand) = parent.parent() {
+                let lib_dir = grand.join("lib");
+                if lib_dir.exists() {
+                    lib_paths.push(lib_dir);
+                }
+            }
+            if let Ok(existing) = std::env::var("DYLD_LIBRARY_PATH") {
+                if !existing.is_empty() {
+                    lib_paths.push(PathBuf::from(existing));
+                }
+            }
+            if let Ok(joined) = std::env::join_paths(lib_paths) {
+                cmd.env("DYLD_LIBRARY_PATH", joined);
+            }
+        }
     }
 
     cmd.arg(format!("--tokens={}", tokens_path.display()));
@@ -650,6 +688,9 @@ fn run_parakeet_inference<R: Runtime>(
 
     let output_res = cmd.output();
     let _ = std::fs::remove_file(&temp_wav);
+    if decoded.wav_16k_path != audio_path {
+        let _ = std::fs::remove_file(&decoded.wav_16k_path);
+    }
 
     let output = output_res.context("falha ao executar processo do Parakeet-TDT")?;
 

@@ -1,6 +1,6 @@
 [package]
 name = "whisper_app"
-version = "1.4.2"
+version = "1.4.3"
 description = "A Tauri App"
 authors = ["rlucio01"]
 license = "MIT"
@@ -59,7 +59,7 @@ enigo = "0.6"
 # Clipboard cross-platform (get/set de texto).
 arboard = "3"
 # Decodificação de arquivos de áudio e vídeo (MP3, OGG, WAV, FLAC, M4A/AAC, MP4, MKV/WebM).
-symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "vorbis", "wav", "flac", "aac", "isomp4", "ogg", "mkv"] }
+symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "vorbis", "wav", "pcm", "flac", "aac", "isomp4", "ogg", "mkv"] }
 # Suporte ao codec Opus (usado em mensagens de voz do WhatsApp: OGG/Opus e .opus).
 symphonia-adapter-libopus = "0.2"
 

@@ -277,10 +277,80 @@ fn decode_audio_file_symphonia(path: &Path) -> Result<DecodedAudio> {
     })
 }
 
+/// Decodificação direta de arquivos WAV via `hound` (evita falhas de probe/codec em PCM).
+fn decode_wav_with_hound(path: &Path) -> Result<DecodedAudio> {
+    let mut reader = hound::WavReader::open(path)
+        .with_context(|| format!("falha ao abrir WAV em {}", path.display()))?;
+    let spec = reader.spec();
+    let sample_rate = spec.sample_rate;
+    let channels = spec.channels;
+
+    let interleaved: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader.samples::<f32>().filter_map(Result::ok).collect(),
+        hound::SampleFormat::Int => {
+            let bits = spec.bits_per_sample.clamp(1, 32);
+            let max_val = ((1i64 << (bits - 1)) as f32).max(1.0);
+            reader
+                .samples::<i32>()
+                .filter_map(Result::ok)
+                .map(|s| (s as f32 / max_val).clamp(-1.0, 1.0))
+                .collect()
+        }
+    };
+
+    if interleaved.is_empty() {
+        return Err(anyhow!("Arquivo WAV sem amostras de áudio."));
+    }
+
+    let mono_samples = crate::transcription::downmix_to_mono(&interleaved, channels);
+    let resampled = if sample_rate == WHISPER_SAMPLE_RATE {
+        mono_samples
+    } else {
+        crate::transcription::linear_resample(&mono_samples, sample_rate, WHISPER_SAMPLE_RATE)
+    };
+    let duration_sec = resampled.len() as f32 / WHISPER_SAMPLE_RATE as f32;
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let wav_16k_path = std::env::temp_dir().join(format!("whisper_decoded_{}.wav", ts));
+
+    let out_spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: WHISPER_SAMPLE_RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(&wav_16k_path, out_spec)
+        .with_context(|| format!("falha ao criar WAV em {:?}", wav_16k_path))?;
+    for &f in &resampled {
+        let s = (f.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        writer.write_sample(s)?;
+    }
+    writer.finalize().context("falha ao finalizar WAV decodificado")?;
+
+    Ok(DecodedAudio {
+        samples: resampled,
+        duration_sec,
+        wav_16k_path,
+    })
+}
+
 /// Decodifica qualquer arquivo de áudio ou vídeo suportado para mono 16 kHz e gera um WAV temporário.
 pub fn decode_audio_file(path: &Path) -> Result<DecodedAudio> {
     if !path.exists() {
         return Err(anyhow!("Arquivo não encontrado: {}", path.display()));
+    }
+
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        if let Ok(decoded) = decode_wav_with_hound(path) {
+            return Ok(decoded);
+        }
     }
 
     // Tenta primeiro via Symphonia (puro Rust, in-process, ultrarrápido)
@@ -302,6 +372,36 @@ pub fn decode_audio_file(path: &Path) -> Result<DecodedAudio> {
 mod tests {
     use super::*;
     use symphonia::core::codecs::CODEC_TYPE_OPUS;
+
+    #[test]
+    fn test_decode_pcm_wav_file_without_ffmpeg() {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let input_wav = std::env::temp_dir().join(format!("test_pcm_decode_{}.wav", ts));
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        {
+            let mut writer = hound::WavWriter::create(&input_wav, spec).unwrap();
+            for i in 0..4800 {
+                let sample = (((i as f32) * 0.05).sin() * 10_000.0) as i16;
+                writer.write_sample(sample).unwrap();
+                writer.write_sample(sample).unwrap();
+            }
+            writer.finalize().unwrap();
+        }
+
+        let decoded = decode_audio_file(&input_wav).expect("WAV PCM deve decodificar sem ffmpeg");
+        assert!(!decoded.samples.is_empty());
+        assert!(decoded.duration_sec > 0.05);
+        let _ = std::fs::remove_file(&input_wav);
+        let _ = std::fs::remove_file(&decoded.wav_16k_path);
+    }
 
     #[test]
     fn test_codec_registry_has_opus() {

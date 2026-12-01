@@ -147,6 +147,14 @@ fn audio_thread_loop<R: Runtime>(cmd_rx: mpsc::Receiver<Command>, app: AppHandle
                     }
                     Err(e) => {
                         drop(muter);
+                        crate::diag_log::error("audio", &format!("Falha ao iniciar captura do microfone: {:#}", e));
+                        if let Some(active) = app.try_state::<crate::hotkey::SharedRecordingActive>() {
+                            if let Ok(mut guard) = active.lock() {
+                                *guard = false;
+                            }
+                        }
+                        crate::modkey::mark_ptt_active(false);
+                        visual::set(&app, visual::State::Idle);
                         let _ = app.emit("recording-error", format!("{:#}", e));
                     }
                 }
@@ -292,6 +300,44 @@ fn start_recording(device_name: &str) -> Result<Recording> {
                 let mut buf = samples_cb.lock().unwrap();
                 // u16 é unsigned centrado em u16::MAX/2; convertemos pra faixa [-1, 1].
                 let half = u16::MAX as f32 / 2.0;
+                buf.extend(data.iter().map(|&s| (s as f32 - half) / half));
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::I32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i32], _: &cpal::InputCallbackInfo| {
+                let mut buf = samples_cb.lock().unwrap();
+                buf.extend(data.iter().map(|&s| (s as f64 / i32::MAX as f64) as f32));
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::U32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[u32], _: &cpal::InputCallbackInfo| {
+                let mut buf = samples_cb.lock().unwrap();
+                let half = u32::MAX as f64 / 2.0;
+                buf.extend(data.iter().map(|&s| ((s as f64 - half) / half) as f32));
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::I8 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i8], _: &cpal::InputCallbackInfo| {
+                let mut buf = samples_cb.lock().unwrap();
+                buf.extend(data.iter().map(|&s| s as f32 / i8::MAX as f32));
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::U8 => device.build_input_stream(
+            &stream_config,
+            move |data: &[u8], _: &cpal::InputCallbackInfo| {
+                let mut buf = samples_cb.lock().unwrap();
+                let half = u8::MAX as f32 / 2.0;
                 buf.extend(data.iter().map(|&s| (s as f32 - half) / half));
             },
             err_fn,

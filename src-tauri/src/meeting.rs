@@ -235,6 +235,48 @@ fn start_stream(mic_name: &str) -> Result<MeetingRecording> {
             err_fn,
             None,
         )?,
+        cpal::SampleFormat::I32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i32], _| {
+                if let Ok(mut buf) = samples_cb.lock() {
+                    buf.extend(data.iter().map(|&s| (s as f64 / i32::MAX as f64) as f32));
+                }
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::U32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[u32], _| {
+                if let Ok(mut buf) = samples_cb.lock() {
+                    let half = u32::MAX as f64 / 2.0;
+                    buf.extend(data.iter().map(|&s| ((s as f64 - half) / half) as f32));
+                }
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::I8 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i8], _| {
+                if let Ok(mut buf) = samples_cb.lock() {
+                    buf.extend(data.iter().map(|&s| s as f32 / i8::MAX as f32));
+                }
+            },
+            err_fn,
+            None,
+        )?,
+        cpal::SampleFormat::U8 => device.build_input_stream(
+            &stream_config,
+            move |data: &[u8], _| {
+                if let Ok(mut buf) = samples_cb.lock() {
+                    let half = u8::MAX as f32 / 2.0;
+                    buf.extend(data.iter().map(|&s| (s as f32 - half) / half));
+                }
+            },
+            err_fn,
+            None,
+        )?,
         other => return Err(anyhow!("formato de áudio não suportado: {:?}", other)),
     };
 
