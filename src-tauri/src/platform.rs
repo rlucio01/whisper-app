@@ -253,9 +253,15 @@ impl PlatformStatus {
             DisplayServer::Windows | DisplayServer::MacOS | DisplayServer::X11 => {
                 FeatureCapability::available()
             }
-            DisplayServer::Wayland => FeatureCapability::partial(
-                "No Wayland, a colagem automática via Ctrl+V simulado pode ser bloqueada em janelas nativas. O texto transcrito é mantido na área de transferência para você colar com Ctrl+V.",
-            ),
+            DisplayServer::Wayland => {
+                if command_exists("ydotool") {
+                    FeatureCapability::available()
+                } else {
+                    FeatureCapability::partial(
+                        "No Wayland, a colagem automática usa o portal RemoteDesktop do sistema (ou ydotool). Enquanto não autorizada, o texto transcrito permanece na área de transferência para colar com Ctrl+V.",
+                    )
+                }
+            }
             DisplayServer::Headless => FeatureCapability::unavailable(
                 "Sessão gráfica não detectada; inserção automática indisponível.",
             ),

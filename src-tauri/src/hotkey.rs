@@ -78,14 +78,22 @@ pub fn can_attempt_global_shortcuts() -> bool {
     }
 }
 
-/// Resolve o atalho inicial no boot: em SOs não-Windows, combinações apenas de
-/// modificadores (como "Ctrl+Super") fazem fallback seguro para `DEFAULT_HOTKEY`.
-fn resolve_boot_hotkey_for_os(configured: &str, is_windows: bool, fallback: &str) -> (String, bool) {
+fn can_use_advanced_modkeys(cfg: &AppConfig) -> bool {
+    cfg!(target_os = "windows") || (cfg!(target_os = "linux") && cfg.linux_evdev_enabled)
+}
+
+/// Resolve o atalho inicial no boot: quando modificadores-only não são aceitos
+/// na plataforma/config atual, faz fallback seguro para `DEFAULT_HOTKEY`.
+fn resolve_boot_hotkey_for_os(
+    configured: &str,
+    allow_modifiers_only: bool,
+    fallback: &str,
+) -> (String, bool) {
     let trimmed = configured.trim();
     if trimmed.is_empty() {
         return (fallback.to_string(), true);
     }
-    if !is_windows && modkey::parse_modifiers_only(trimmed).is_some() {
+    if !allow_modifiers_only && modkey::parse_modifiers_only(trimmed).is_some() {
         return (fallback.to_string(), true);
     }
     (trimmed.to_string(), false)
@@ -96,20 +104,26 @@ fn resolve_boot_hotkey_for_os(configured: &str, is_windows: bool, fallback: &str
 /// `HotkeyRegisterReport` sem abortar o aplicativo.
 pub fn register<R: Runtime>(app: &AppHandle<R>) -> HotkeyRegisterReport {
     // Instala o low-level keyboard hook (Windows) que cuida de combinações
-    // só de modificador (ex: Ctrl+Windows) — RegisterHotKey não aceita esse
-    // tipo de combinação, ver `modkey.rs`. Em outros SOs é stub.
+    // só de modificador (ex: Ctrl+Windows). No Linux usa `evdev` se habilitado.
     modkey::start();
     let mut cfg = read_config_snapshot(app);
+    #[cfg(target_os = "linux")]
+    if cfg.linux_evdev_enabled {
+        let evdev_st = modkey::set_linux_evdev_enabled(true);
+        if let Some(detail) = evdev_st.detail {
+            diag_log::warn("hotkey", &format!("Modo evdev no boot: {detail}"));
+        }
+    }
 
-    // Se um config herdado/migrado trouxe combinação só-modificadores (ex: Ctrl+Super)
-    // para Linux/macOS, faz fallback seguro para F9 em vez de falhar no boot.
+    let allow_mod_only = can_use_advanced_modkeys(&cfg);
     let (resolved_hotkey, used_fallback) =
-        resolve_boot_hotkey_for_os(&cfg.hotkey, cfg!(target_os = "windows"), DEFAULT_HOTKEY);
-    if used_fallback && !cfg!(target_os = "windows") && modkey::parse_modifiers_only(cfg.hotkey.trim()).is_some() {
+        resolve_boot_hotkey_for_os(&cfg.hotkey, allow_mod_only, DEFAULT_HOTKEY);
+    if used_fallback && !allow_mod_only && modkey::parse_modifiers_only(cfg.hotkey.trim()).is_some()
+    {
         diag_log::warn(
             "hotkey",
             &format!(
-                "Atalho principal '{}' só é suportado no Windows; aplicando fallback para '{}' nesta plataforma.",
+                "Atalho principal '{}' exige Windows ou modo avançado Linux (evdev); aplicando fallback para '{}' nesta plataforma.",
                 cfg.hotkey.trim(),
                 resolved_hotkey
             ),
@@ -125,6 +139,8 @@ pub fn register<R: Runtime>(app: &AppHandle<R>) -> HotkeyRegisterReport {
 
     let report = sync_best_effort(app, &cfg);
     update_platform_hotkey_status(app, &report.capability);
+    #[cfg(target_os = "linux")]
+    crate::wayland_shortcuts::start_background(app, &cfg);
     report
 }
 
@@ -143,32 +159,27 @@ fn update_platform_hotkey_status<R: Runtime>(app: &AppHandle<R>, capability: &Fe
 /// Resultado de classificar uma string de atalho: ou é uma combinação normal
 /// (tem tecla final, registrável via `RegisterHotKey`/plugin), ou é só de
 /// modificadores (precisa do hook em `modkey.rs`).
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum HotkeyKind {
     Standard(Shortcut),
     ModifiersOnly(modkey::ModSet),
 }
 
-fn classify_hotkey(s: &str) -> Result<HotkeyKind, String> {
-    classify_hotkey_for_os(s, cfg!(target_os = "windows"))
-}
-
 /// Classifica uma string de accelerator. Aceita `"F9"`, `"Ctrl+Shift+K"` (via
-/// `Shortcut::from_str`) e, só no Windows, combinações só de modificador tipo
-/// `"Ctrl+Super"` (via `modkey::parse_modifiers_only`). Retorna erro amigável
-/// (`String`) para propagar até a UI.
-fn classify_hotkey_for_os(s: &str, is_windows: bool) -> Result<HotkeyKind, String> {
+/// `Shortcut::from_str`) e combinações só de modificador tipo `"Ctrl+Super"`
+/// quando `allow_modifiers_only` estiver habilitado (Windows ou Linux evdev).
+fn classify_hotkey_for_os(s: &str, allow_modifiers_only: bool) -> Result<HotkeyKind, String> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return Err("combinação de tecla vazia".to_string());
     }
-    if is_windows {
+    if allow_modifiers_only {
         if let Some(mods) = modkey::parse_modifiers_only(trimmed) {
             return Ok(HotkeyKind::ModifiersOnly(mods));
         }
     } else if modkey::parse_modifiers_only(trimmed).is_some() {
         return Err(format!(
-            "a combinação \"{}\" (apenas modificadores) é suportada apenas no Windows; escolha uma tecla como \"F9\" ou \"Ctrl+Shift+Space\"",
+            "a combinação \"{}\" (apenas modificadores) exige Windows ou modo avançado Linux (evdev); escolha uma tecla como \"F9\" ou \"Ctrl+Shift+Space\"",
             trimmed
         ));
     }
@@ -177,24 +188,38 @@ fn classify_hotkey_for_os(s: &str, is_windows: bool) -> Result<HotkeyKind, Strin
         .map_err(|e| format!("combinação inválida \"{}\": {}", trimmed, e))
 }
 
+#[cfg(test)]
 fn build_report_from_results(
     display_server: DisplayServer,
     registered_count: usize,
     failed: Vec<String>,
 ) -> HotkeyRegisterReport {
+    build_report_from_details(display_server, registered_count, failed, false, false)
+}
+
+fn build_report_from_details(
+    display_server: DisplayServer,
+    registered_count: usize,
+    failed: Vec<String>,
+    evdev_owns_primary: bool,
+    portal_active: bool,
+) -> HotkeyRegisterReport {
     let capability = match display_server {
         DisplayServer::Wayland => {
-            if !has_xwayland_attempt(&display_server) {
+            if (portal_active || evdev_owns_primary) && failed.is_empty() && registered_count > 0 {
+                FeatureCapability::available()
+            } else if !has_xwayland_attempt(&display_server) && !evdev_owns_primary && !portal_active
+            {
                 FeatureCapability::unavailable(
                     "Sessão Wayland pura sem XWayland; atalhos globais não suportados pelo backend atual.",
                 )
             } else if registered_count > 0 && failed.is_empty() {
                 FeatureCapability::partial(
-                    "Atalhos globais registrados via XWayland; funcionam quando janelas X11 estão em foco, mas podem não disparar em janelas Wayland nativas.",
+                    "Atalhos globais via XWayland funcionam quando janelas X11 estão em foco; para atalhos em qualquer janela no Wayland, use 'whisper_app --toggle-record', o portal GlobalShortcuts ou o modo evdev.",
                 )
             } else if registered_count > 0 {
                 FeatureCapability::partial(format!(
-                    "Atalhos registrados parcialmente via XWayland ({}).",
+                    "Atalhos registrados parcialmente ({}).",
                     failed.join("; ")
                 ))
             } else {
@@ -243,19 +268,8 @@ fn has_xwayland_attempt(ds: &DisplayServer) -> bool {
 /// isoladamente e falhas nunca abortam o startup do aplicativo.
 fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRegisterReport {
     let ds = platform::current_display_server();
-    if !can_attempt_global_shortcuts() {
-        let reason = if ds == DisplayServer::Wayland {
-            "Wayland sem XWayland ($DISPLAY ausente); atalhos globais ignorados sem erros."
-        } else {
-            "Sessão sem servidor gráfico; atalhos globais ignorados."
-        };
-        diag_log::info("hotkey", reason);
-        return HotkeyRegisterReport {
-            capability: FeatureCapability::unavailable(reason),
-            registered_count: 0,
-            failed: Vec::new(),
-        };
-    }
+    let allow_mod_only = can_use_advanced_modkeys(cfg);
+    let can_x_or_native = can_attempt_global_shortcuts();
 
     let ptt_string = if cfg.hotkey.trim().is_empty() {
         DEFAULT_HOTKEY.to_string()
@@ -270,26 +284,26 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
     let mut failed: Vec<String> = Vec::new();
     let mut registered_count = 0usize;
 
-    let ptt_kind = match classify_hotkey(&ptt_string) {
+    let ptt_kind = match classify_hotkey_for_os(&ptt_string, allow_mod_only) {
         Ok(k) => Some(k),
         Err(e) => {
             failed.push(format!("push-to-talk: {e}"));
             None
         }
     };
-    let maybe_mouse = if cfg!(target_os = "windows") {
+    let maybe_mouse = if allow_mod_only {
         modkey::parse_mouse_button(sec_string)
     } else {
         if modkey::parse_mouse_button(sec_string).is_some() {
             failed.push(format!(
-                "push-to-talk secundário ({sec_string}): atalhos de botão do mouse são suportados apenas no Windows"
+                "push-to-talk secundário ({sec_string}): atalhos de botão do mouse exigem Windows ou modo avançado Linux (evdev)"
             ));
         }
         None
     };
     let sec_kind = if maybe_mouse.is_some()
         || sec_string.is_empty()
-        || (!cfg!(target_os = "windows") && modkey::parse_mouse_button(sec_string).is_some())
+        || (!allow_mod_only && modkey::parse_mouse_button(sec_string).is_some())
     {
         None
     } else {
@@ -297,6 +311,7 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
             sec_string,
             "push-to-talk secundário",
             &[("push-to-talk principal", &ptt_string)],
+            allow_mod_only,
         ) {
             Ok(k) => k,
             Err(e) => {
@@ -309,6 +324,7 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
         hf_string,
         "hands-free",
         &[("push-to-talk", &ptt_string)],
+        allow_mod_only,
     ) {
         Ok(k) => k,
         Err(e) => {
@@ -320,6 +336,7 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
         rp_string,
         "de recolar última transcrição",
         &[("push-to-talk", &ptt_string), ("hands-free", hf_string)],
+        allow_mod_only,
     ) {
         Ok(k) => k,
         Err(e) => {
@@ -335,6 +352,7 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
             ("hands-free", hf_string),
             ("recolar", rp_string),
         ],
+        allow_mod_only,
     ) {
         Ok(k) => k,
         Err(e) => {
@@ -343,44 +361,51 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
         }
     };
 
-    let gs = app.global_shortcut();
-    if let Err(e) = gs.unregister_all() {
-        let msg = format!("falha ao limpar atalhos anteriores: {e}");
-        diag_log::warn("hotkey", &msg);
-        failed.push(msg);
-        let report = build_report_from_results(ds, 0, failed);
-        return report;
-    }
-
-    if let Some(HotkeyKind::Standard(shortcut)) = ptt_kind {
-        match gs.on_shortcut(shortcut, handler()) {
-            Ok(()) => registered_count += 1,
-            Err(e) => failed.push(format!("push-to-talk ({ptt_string}): {e}")),
+    if can_x_or_native {
+        let gs = app.global_shortcut();
+        if let Err(e) = gs.unregister_all() {
+            let msg = format!("falha ao limpar atalhos anteriores: {e}");
+            diag_log::warn("hotkey", &msg);
+            failed.push(msg);
+        } else {
+            if let Some(HotkeyKind::Standard(shortcut)) = ptt_kind {
+                match gs.on_shortcut(shortcut, handler()) {
+                    Ok(()) => registered_count += 1,
+                    Err(e) => failed.push(format!("push-to-talk ({ptt_string}): {e}")),
+                }
+            }
+            if let Some(HotkeyKind::Standard(shortcut)) = &sec_kind {
+                match gs.on_shortcut(*shortcut, handler()) {
+                    Ok(()) => registered_count += 1,
+                    Err(e) => failed.push(format!("push-to-talk secundário ({sec_string}): {e}")),
+                }
+            }
+            if let Some(HotkeyKind::Standard(shortcut)) = &hf_kind {
+                match gs.on_shortcut(*shortcut, hands_free_handler()) {
+                    Ok(()) => registered_count += 1,
+                    Err(e) => failed.push(format!("hands-free ({hf_string}): {e}")),
+                }
+            }
+            if let Some(HotkeyKind::Standard(shortcut)) = &rp_kind {
+                match gs.on_shortcut(*shortcut, repaste_handler()) {
+                    Ok(()) => registered_count += 1,
+                    Err(e) => failed.push(format!("recolar ({rp_string}): {e}")),
+                }
+            }
+            if let Some(HotkeyKind::Standard(shortcut)) = &tt_kind {
+                match gs.on_shortcut(*shortcut, translation_toggle_handler()) {
+                    Ok(()) => registered_count += 1,
+                    Err(e) => failed.push(format!("alternar tradução ({tt_string}): {e}")),
+                }
+            }
         }
-    }
-    if let Some(HotkeyKind::Standard(shortcut)) = &sec_kind {
-        match gs.on_shortcut(*shortcut, handler()) {
-            Ok(()) => registered_count += 1,
-            Err(e) => failed.push(format!("push-to-talk secundário ({sec_string}): {e}")),
-        }
-    }
-    if let Some(HotkeyKind::Standard(shortcut)) = &hf_kind {
-        match gs.on_shortcut(*shortcut, hands_free_handler()) {
-            Ok(()) => registered_count += 1,
-            Err(e) => failed.push(format!("hands-free ({hf_string}): {e}")),
-        }
-    }
-    if let Some(HotkeyKind::Standard(shortcut)) = &rp_kind {
-        match gs.on_shortcut(*shortcut, repaste_handler()) {
-            Ok(()) => registered_count += 1,
-            Err(e) => failed.push(format!("recolar ({rp_string}): {e}")),
-        }
-    }
-    if let Some(HotkeyKind::Standard(shortcut)) = &tt_kind {
-        match gs.on_shortcut(*shortcut, translation_toggle_handler()) {
-            Ok(()) => registered_count += 1,
-            Err(e) => failed.push(format!("alternar tradução ({tt_string}): {e}")),
-        }
+    } else if !modkey::is_linux_evdev_active() {
+        let reason = if ds == DisplayServer::Wayland {
+            "Wayland sem XWayland ($DISPLAY ausente); atalhos globais via X11 ignorados sem erros."
+        } else {
+            "Sessão sem servidor gráfico; atalhos globais ignorados."
+        };
+        diag_log::info("hotkey", reason);
     }
 
     if let Some(HotkeyKind::ModifiersOnly(_)) = ptt_kind {
@@ -392,20 +417,35 @@ fn sync_best_effort<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> HotkeyRe
 
     apply_modkey_targets(app, ptt_kind, sec_kind, hf_kind, rp_kind, maybe_mouse);
 
+    let evdev_owns_primary = cfg!(target_os = "linux")
+        && modkey::is_linux_evdev_active()
+        && matches!(ptt_kind, Some(HotkeyKind::ModifiersOnly(_)));
+    let portal_active = {
+        #[cfg(target_os = "linux")]
+        {
+            crate::wayland_shortcuts::is_portal_active()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    };
+
     for err in &failed {
         diag_log::warn("hotkey", err);
     }
     diag_log::info(
         "hotkey",
         &format!(
-            "Registro concluído ({} ativo(s), {} falha(s), sessão={})",
+            "Registro concluído ({} ativo(s), {} falha(s), sessão={}, evdev_ativo={})",
             registered_count,
             failed.len(),
-            ds.as_str()
+            ds.as_str(),
+            modkey::is_linux_evdev_active(),
         ),
     );
 
-    build_report_from_results(ds, registered_count, failed)
+    build_report_from_details(ds, registered_count, failed, evdev_owns_primary, portal_active)
 }
 
 fn apply_modkey_targets<R: Runtime>(
@@ -483,18 +523,23 @@ fn apply_modkey_targets<R: Runtime>(
 /// algum for inválido ou colidir com outro, os atalhos anteriores continuam
 /// ativos e nada muda.
 pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let _ = modkey::set_linux_evdev_enabled(cfg.linux_evdev_enabled);
+
+    let allow_mod_only = can_use_advanced_modkeys(cfg);
     let ptt_string = if cfg.hotkey.trim().is_empty() {
         DEFAULT_HOTKEY.to_string()
     } else {
         cfg.hotkey.trim().to_string()
     };
-    let ptt_kind = classify_hotkey(&ptt_string)?;
+    let ptt_kind = classify_hotkey_for_os(&ptt_string, allow_mod_only)?;
 
     let hf_string = cfg.hands_free_hotkey.trim();
     let hf_kind = parse_optional_distinct(
         hf_string,
         "hands-free",
         &[("push-to-talk", &ptt_string)],
+        allow_mod_only,
     )?;
 
     let rp_string = cfg.repaste_hotkey.trim();
@@ -502,13 +547,14 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), Strin
         rp_string,
         "de recolar última transcrição",
         &[("push-to-talk", &ptt_string), ("hands-free", hf_string)],
+        allow_mod_only,
     )?;
 
     let sec_string = cfg.secondary_hotkey.trim();
     let maybe_mouse = modkey::parse_mouse_button(sec_string);
-    if maybe_mouse.is_some() && !cfg!(target_os = "windows") {
+    if maybe_mouse.is_some() && !allow_mod_only {
         return Err(
-            "atalhos por botão lateral/meio do mouse são suportados apenas no Windows"
+            "atalhos por botão lateral/meio do mouse exigem Windows ou modo avançado Linux (evdev)"
                 .to_string(),
         );
     }
@@ -519,6 +565,7 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), Strin
             sec_string,
             "push-to-talk secundário",
             &[("push-to-talk principal", &ptt_string)],
+            allow_mod_only,
         )?
     };
 
@@ -531,10 +578,86 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), Strin
             ("hands-free", hf_string),
             ("recolar", rp_string),
         ],
+        allow_mod_only,
     )?;
 
     let ds = platform::current_display_server();
-    if !can_attempt_global_shortcuts() {
+    let mut failed: Vec<String> = Vec::new();
+    let mut registered_count = 0usize;
+
+    if can_attempt_global_shortcuts() {
+        let gs = app.global_shortcut();
+        if let Err(e) = gs.unregister_all() {
+            if ds == DisplayServer::Wayland {
+                diag_log::warn(
+                    "hotkey",
+                    &format!("Falha ao desregistrar atalhos no Wayland/XWayland: {e}"),
+                );
+            } else {
+                return Err(format!("falha ao desregistrar atalhos anteriores: {}", e));
+            }
+        } else {
+            if let HotkeyKind::Standard(shortcut) = ptt_kind {
+                try_register_one(
+                    gs,
+                    shortcut,
+                    "push-to-talk",
+                    handler(),
+                    ds,
+                    &mut failed,
+                    &mut registered_count,
+                )?;
+            }
+
+            if let Some(HotkeyKind::Standard(shortcut)) = &sec_kind {
+                try_register_one(
+                    gs,
+                    *shortcut,
+                    "push-to-talk secundário",
+                    handler(),
+                    ds,
+                    &mut failed,
+                    &mut registered_count,
+                )?;
+            }
+
+            if let Some(HotkeyKind::Standard(shortcut)) = &hf_kind {
+                try_register_one(
+                    gs,
+                    *shortcut,
+                    "hands-free",
+                    hands_free_handler(),
+                    ds,
+                    &mut failed,
+                    &mut registered_count,
+                )?;
+            }
+
+            if let Some(HotkeyKind::Standard(shortcut)) = &rp_kind {
+                try_register_one(
+                    gs,
+                    *shortcut,
+                    "de recolar",
+                    repaste_handler(),
+                    ds,
+                    &mut failed,
+                    &mut registered_count,
+                )?;
+            }
+
+            if let Some(HotkeyKind::Standard(shortcut)) = &tt_kind {
+                try_register_one(
+                    gs,
+                    *shortcut,
+                    "de tradução",
+                    translation_toggle_handler(),
+                    ds,
+                    &mut failed,
+                    &mut registered_count,
+                )?;
+            }
+        }
+    } else if !modkey::is_linux_evdev_active() {
         diag_log::info(
             "hotkey",
             "Sessão sem backend X11 para atalhos globais; configuração salva para uso local na janela.",
@@ -546,87 +669,6 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), Strin
             ),
         );
         return Ok(());
-    }
-
-    let gs = app.global_shortcut();
-    if let Err(e) = gs.unregister_all() {
-        if ds == DisplayServer::Wayland {
-            diag_log::warn(
-                "hotkey",
-                &format!("Falha ao desregistrar atalhos no Wayland/XWayland: {e}"),
-            );
-            update_platform_hotkey_status(
-                app,
-                &FeatureCapability::unavailable(format!(
-                    "Atalhos globais indisponíveis nesta sessão Wayland ({e})."
-                )),
-            );
-            return Ok(());
-        }
-        return Err(format!("falha ao desregistrar atalhos anteriores: {}", e));
-    }
-
-    let mut failed: Vec<String> = Vec::new();
-    let mut registered_count = 0usize;
-
-    if let HotkeyKind::Standard(shortcut) = ptt_kind {
-        try_register_one(
-            gs,
-            shortcut,
-            "push-to-talk",
-            handler(),
-            ds,
-            &mut failed,
-            &mut registered_count,
-        )?;
-    }
-
-    if let Some(HotkeyKind::Standard(shortcut)) = &sec_kind {
-        try_register_one(
-            gs,
-            *shortcut,
-            "push-to-talk secundário",
-            handler(),
-            ds,
-            &mut failed,
-            &mut registered_count,
-        )?;
-    }
-
-    if let Some(HotkeyKind::Standard(shortcut)) = &hf_kind {
-        try_register_one(
-            gs,
-            *shortcut,
-            "hands-free",
-            hands_free_handler(),
-            ds,
-            &mut failed,
-            &mut registered_count,
-        )?;
-    }
-
-    if let Some(HotkeyKind::Standard(shortcut)) = &rp_kind {
-        try_register_one(
-            gs,
-            *shortcut,
-            "de recolar",
-            repaste_handler(),
-            ds,
-            &mut failed,
-            &mut registered_count,
-        )?;
-    }
-
-    if let Some(HotkeyKind::Standard(shortcut)) = &tt_kind {
-        try_register_one(
-            gs,
-            *shortcut,
-            "de tradução",
-            translation_toggle_handler(),
-            ds,
-            &mut failed,
-            &mut registered_count,
-        )?;
     }
 
     if let HotkeyKind::ModifiersOnly(_) = ptt_kind {
@@ -645,8 +687,24 @@ pub fn sync<R: Runtime>(app: &AppHandle<R>, cfg: &AppConfig) -> Result<(), Strin
         maybe_mouse,
     );
 
-    let report = build_report_from_results(ds, registered_count, failed);
+    let evdev_owns_primary = cfg!(target_os = "linux")
+        && modkey::is_linux_evdev_active()
+        && matches!(ptt_kind, HotkeyKind::ModifiersOnly(_));
+    let portal_active = {
+        #[cfg(target_os = "linux")]
+        {
+            crate::wayland_shortcuts::is_portal_active()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    };
+
+    let report = build_report_from_details(ds, registered_count, failed, evdev_owns_primary, portal_active);
     update_platform_hotkey_status(app, &report.capability);
+    #[cfg(target_os = "linux")]
+    crate::wayland_shortcuts::start_background(app, cfg);
 
     Ok(())
 }
@@ -690,6 +748,7 @@ fn parse_optional_distinct(
     value: &str,
     label: &str,
     taken: &[(&str, &str)],
+    allow_modifiers_only: bool,
 ) -> Result<Option<HotkeyKind>, String> {
     if value.is_empty() {
         return Ok(None);
@@ -702,15 +761,16 @@ fn parse_optional_distinct(
             ));
         }
     }
-    Ok(Some(classify_hotkey(value)?))
+    Ok(Some(classify_hotkey_for_os(value, allow_modifiers_only)?))
 }
 
 /// Pausa temporariamente todos os atalhos globais (plugin + hook de
-/// modificadores). Usado pela UI de settings enquanto está capturando uma
-/// nova combinação — sem isso, se o usuário apertar um atalho já ativo
-/// durante a captura, o app reage a ele.
+/// modificadores + portal Wayland). Usado pela UI de settings enquanto está
+/// capturando uma nova combinação.
 pub fn pause<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     modkey::clear_targets();
+    #[cfg(target_os = "linux")]
+    crate::wayland_shortcuts::stop_worker();
     if !can_attempt_global_shortcuts() {
         return Ok(());
     }
@@ -763,7 +823,7 @@ fn hands_free_handler<R: Runtime>(
 /// Lógica do toque hands-free, compartilhada entre o handler do plugin
 /// (combinação com tecla final) e o alvo do hook em `modkey.rs`
 /// (combinação só de modificador).
-fn do_hands_free_toggle<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn do_hands_free_toggle<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<SharedRecordingActive>() else {
         return;
     };
@@ -792,14 +852,14 @@ fn repaste_handler<R: Runtime>(
 
 /// Lógica do toque "recolar", compartilhada entre o handler do plugin e o
 /// alvo do hook em `modkey.rs`.
-fn do_repaste<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn do_repaste<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<SharedLastTranscript>() else {
         return;
     };
     let Some(text) = state.lock().ok().and_then(|g| g.clone()) else {
         return;
     };
-    match insert::paste_text(&text, None) {
+    match insert::paste_text_with_app(Some(app), &text, None) {
         Ok(insert::PasteOutcome::Pasted) => {
             let _ = app.emit("text-inserted", ());
             sound::play(app, sound::Kind::End);
@@ -826,7 +886,7 @@ fn translation_toggle_handler<R: Runtime>(
 }
 
 /// Executa a alternância da tradução automática.
-fn do_toggle_translation<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn do_toggle_translation<R: Runtime>(app: &AppHandle<R>) {
     crate::toggle_translation(app);
 }
 
@@ -946,8 +1006,17 @@ mod tests {
         assert_eq!(lin_hk, "F9");
         assert!(lin_fb);
 
-        let (win_hk, win_fb) = resolve_boot_hotkey_for_os("Ctrl+Super", true, "Ctrl+Super");
+        let (win_hk, win_fb) = resolve_boot_hotkey_for_os("Ctrl+Super", true, "F9");
         assert_eq!(win_hk, "Ctrl+Super");
         assert!(!win_fb);
+    }
+
+    #[test]
+    fn report_on_wayland_becomes_available_with_portal_or_evdev() {
+        let with_evdev = build_report_from_details(DisplayServer::Wayland, 1, vec![], true, false);
+        assert_eq!(with_evdev.capability.status, FeatureAvailability::Available);
+
+        let with_portal = build_report_from_details(DisplayServer::Wayland, 1, vec![], false, true);
+        assert_eq!(with_portal.capability.status, FeatureAvailability::Available);
     }
 }

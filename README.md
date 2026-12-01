@@ -202,7 +202,10 @@ Execute com um duplo clique no arquivo ou via terminal:
 
 > **Compatibilidade Linux (X11 vs Wayland):**
 > - **X11**: atalhos globais (padrao `F9`), indicador flutuante, bandeja e colagem automatica (`Ctrl+V`) funcionam normalmente.
-> - **Wayland** (padrao no Ubuntu/GNOME recente): o aplicativo inicia com degradacao graciosa e aviso contextual na tela inicial. A gravacao pela interface (ou atalho local com a janela em foco), transcricao e copia para a area de transferencia funcionam normalmente (cole no aplicativo destino com `Ctrl+V`).
+> - **Wayland** (padrao no Ubuntu/GNOME recente):
+>   - **Atalho global garantido no GNOME**: crie um Atalho Personalizado nas Configuracoes do GNOME executando `whisper_app --toggle-record` (tambem aceita `--start-record`, `--stop-record`, `--repaste` e `--toggle-translation`) para iniciar/parar o ditado de qualquer janela sem roubar foco.
+>   - **Portal Wayland e Modo evdev**: suporte nativo a `org.freedesktop.portal.GlobalShortcuts` e modo opcional via `evdev` (Configuracoes -> Atalhos -> Integracao Avancada Linux) para `Ctrl+Super` e botoes extras do mouse (`sudo usermod -aG input $USER`).
+>   - **Colagem automatica nativa**: usa `org.freedesktop.portal.RemoteDesktop` (com token salvo para nao perguntar novamente) ou fallback `ydotool` / area de transferencia.
 > - **Logs de diagnostico**: gravados em `~/.local/share/com.rlucio.whisperapp/app.log` (e visiveis em **Configuracoes -> Atualizacoes -> Diagnostico do Ambiente**).
 
 ---

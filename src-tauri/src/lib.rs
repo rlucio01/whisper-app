@@ -35,6 +35,8 @@ pub mod media_download;
 pub mod parakeet;
 #[cfg(target_os = "windows")]
 mod parakeet_ffi;
+mod wayland_paste;
+mod wayland_shortcuts;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -94,6 +96,68 @@ fn install_panic_hook() {
     }));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CliAction {
+    ToggleRecord,
+    StartRecord,
+    StopRecord,
+    Repaste,
+    ToggleTranslation,
+    ShowWindow,
+}
+
+/// Interpreta flags de linha de comando enviadas ao binário (ex: via atalho
+/// personalizado do GNOME/KDE no Linux: `whisper_app --toggle-record`).
+fn parse_cli_action(args: &[String]) -> Option<CliAction> {
+    for arg in args.iter().skip(1) {
+        let normalized = arg.trim().to_ascii_lowercase();
+        match normalized.as_str() {
+            "--toggle-record" | "--toggle" | "-t" => return Some(CliAction::ToggleRecord),
+            "--start-record" => return Some(CliAction::StartRecord),
+            "--stop-record" => return Some(CliAction::StopRecord),
+            "--repaste" => return Some(CliAction::Repaste),
+            "--toggle-translation" => return Some(CliAction::ToggleTranslation),
+            "--show" => return Some(CliAction::ShowWindow),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn dispatch_cli_action<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    action: Option<CliAction>,
+    from_second_instance: bool,
+) {
+    match action {
+        Some(CliAction::ToggleRecord) => {
+            diag_log::info("cli", "Executando ação CLI: toggle-record.");
+            hotkey::toggle_recording(app);
+        }
+        Some(CliAction::StartRecord) => {
+            diag_log::info("cli", "Executando ação CLI: start-record.");
+            hotkey::begin_recording(app);
+        }
+        Some(CliAction::StopRecord) => {
+            diag_log::info("cli", "Executando ação CLI: stop-record.");
+            hotkey::end_recording(app);
+        }
+        Some(CliAction::Repaste) => {
+            diag_log::info("cli", "Executando ação CLI: repaste.");
+            hotkey::do_repaste(app);
+        }
+        Some(CliAction::ToggleTranslation) => {
+            diag_log::info("cli", "Executando ação CLI: toggle-translation.");
+            hotkey::do_toggle_translation(app);
+        }
+        Some(CliAction::ShowWindow) | None => {
+            if from_second_instance || matches!(action, Some(CliAction::ShowWindow)) {
+                show_main_window(app);
+            }
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -101,11 +165,11 @@ pub fn run() {
     tauri::Builder::default()
         // Precisa ser o primeiro plugin registrado. Se já existir uma
         // instância rodando, o callback dispara nela (em vez de deixar o
-        // processo novo continuar) — usado aqui pra só mostrar a janela
-        // existente, evitando instâncias duplicadas (hotkey registrado
-        // duas vezes, dois ícones na bandeja etc.).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        // processo novo continuar) — usado para focar a janela ou executar
+        // comandos CLI remotos (ex: `whisper_app --toggle-record` no GNOME).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let action = parse_cli_action(&args);
+            dispatch_cli_action(app, action, true);
         }))
         .plugin(tauri_plugin_opener::init())
         // Auto-update: expõe `check()` / `downloadAndInstall()` pro frontend
@@ -191,6 +255,14 @@ pub fn run() {
             }
 
             let start_minimized = loaded.start_minimized;
+            if platform::current_display_server() == platform::DisplayServer::Wayland
+                && !loaded.wayland_portal_restore_token.trim().is_empty()
+            {
+                if let Ok(mut guard) = shared_platform.lock() {
+                    guard.auto_paste = platform::FeatureCapability::available();
+                    guard.rebuild_warnings();
+                }
+            }
             let shared_config: config::SharedConfig = Arc::new(Mutex::new(loaded));
             app.manage(shared_config.clone());
 
@@ -284,6 +356,11 @@ pub fn run() {
                 }
                 show_main_window(app.handle());
             }
+
+            let launch_args: Vec<String> = std::env::args().collect();
+            if let Some(action) = parse_cli_action(&launch_args) {
+                dispatch_cli_action(app.handle(), Some(action), false);
+            }
             Ok(())
         })
         // Interceptar o fechamento da janela: quando o tray está disponível,
@@ -361,6 +438,9 @@ pub fn run() {
             commands::set_meeting_action_done,
             commands::reprocess_meeting,
             commands::test_api_key,
+            commands::authorize_wayland_paste,
+            commands::configure_wayland_shortcuts,
+            commands::get_linux_evdev_status,
             commands::get_parakeet_status,
             commands::download_parakeet_model,
             commands::delete_parakeet_model,
@@ -649,5 +729,19 @@ mod tests {
     fn close_behavior_hides_only_when_tray_available() {
         assert!(should_hide_main_on_close(true));
         assert!(!should_hide_main_on_close(false));
+    }
+
+    #[test]
+    fn cli_action_parses_supported_flags() {
+        let args = |flag: &str| vec!["whisper_app".to_string(), flag.to_string()];
+        assert_eq!(parse_cli_action(&args("--toggle-record")), Some(CliAction::ToggleRecord));
+        assert_eq!(parse_cli_action(&args("--toggle")), Some(CliAction::ToggleRecord));
+        assert_eq!(parse_cli_action(&args("-t")), Some(CliAction::ToggleRecord));
+        assert_eq!(parse_cli_action(&args("--start-record")), Some(CliAction::StartRecord));
+        assert_eq!(parse_cli_action(&args("--stop-record")), Some(CliAction::StopRecord));
+        assert_eq!(parse_cli_action(&args("--repaste")), Some(CliAction::Repaste));
+        assert_eq!(parse_cli_action(&args("--toggle-translation")), Some(CliAction::ToggleTranslation));
+        assert_eq!(parse_cli_action(&args("--show")), Some(CliAction::ShowWindow));
+        assert_eq!(parse_cli_action(&["whisper_app".to_string()]), None);
     }
 }

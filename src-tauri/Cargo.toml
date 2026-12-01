@@ -84,6 +84,14 @@ windows-sys = { version = "0.60", features = [
     "Win32_System_LibraryLoader",
 ] }
 
+# Portais XDG Desktop (RemoteDesktop / GlobalShortcuts no Wayland) e leitura
+# opcional via evdev (/dev/input) para atalhos avançados no Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = "0.14"
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+evdev = "0.13"
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

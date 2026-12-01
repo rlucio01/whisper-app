@@ -12,7 +12,12 @@ import {
 import { playBeep } from "./sound";
 import type { useUpdater } from "./useUpdater";
 import OnboardingModal from "./OnboardingModal";
-import type { FeatureCapability, PlatformStatus } from "./platformTypes";
+import type {
+  FeatureCapability,
+  LinuxEvdevStatus,
+  PlatformStatus,
+  WaylandPasteAuthResponse,
+} from "./platformTypes";
 
 // Tipo espelhando `AppConfig` no Rust (config.rs).
 type Provider =
@@ -155,6 +160,8 @@ interface AppConfig {
   danger_accept_invalid_certs?: boolean;
   previous_skip_llm_formatting?: boolean | null;
   onboarding_completed?: boolean;
+  wayland_portal_restore_token?: string;
+  linux_evdev_enabled?: boolean;
 }
 
 export interface WordReplacement {
@@ -363,6 +370,17 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [platformStatus, setPlatformStatus] = useState<PlatformStatus | null>(null);
+  const [evdevStatus, setEvdevStatus] = useState<LinuxEvdevStatus | null>(null);
+  const [waylandPasteFeedback, setWaylandPasteFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [waylandShortcutsFeedback, setWaylandShortcutsFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [authorizingWaylandPaste, setAuthorizingWaylandPaste] = useState(false);
+  const [configuringWaylandShortcuts, setConfiguringWaylandShortcuts] = useState(false);
 
   async function handleTestActiveKey() {
     if (!config) return;
@@ -428,6 +446,14 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
         await invoke("save_config", { newConfig: config });
         setSaveStatus("saved");
         setSaveError(null);
+        if (platformStatus?.os === "linux") {
+          invoke<LinuxEvdevStatus>("get_linux_evdev_status")
+            .then((st) => st && setEvdevStatus(st))
+            .catch(() => {});
+          invoke<PlatformStatus | null>("get_platform_status")
+            .then((s) => s && s.os && setPlatformStatus(s))
+            .catch(() => {});
+        }
       } catch (e) {
         setSaveStatus("error");
         setSaveError(`Erro ao salvar: ${e}`);
@@ -562,7 +588,14 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
       .catch((e) => console.error("Falha ao detectar hardware:", e));
     invoke<PlatformStatus | null>("get_platform_status")
       .then((s) => {
-        if (s && s.os) setPlatformStatus(s);
+        if (s && s.os) {
+          setPlatformStatus(s);
+          if (s.os === "linux") {
+            invoke<LinuxEvdevStatus>("get_linux_evdev_status")
+              .then((st) => st && setEvdevStatus(st))
+              .catch(() => {});
+          }
+        }
       })
       .catch(() => {});
 
@@ -917,7 +950,12 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
         </div>
       )}
 
-      {activeTab === "hotkeys" && (
+      {activeTab === "hotkeys" && (() => {
+        const allowAdvancedHotkeys =
+          !platformStatus ||
+          platformStatus.os === "windows" ||
+          (platformStatus.os === "linux" && Boolean(config.linux_evdev_enabled));
+        return (
         <div className="settings-tab-content">
           <div className="settings-card">
             <h3 className="card-title">Atalhos do Teclado</h3>
@@ -943,13 +981,13 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
               <HotkeyCapture
                 value={config.hotkey}
                 onChange={(hk) => setConfig({ ...config, hotkey: hk })}
-                allowModifiersOnly={!platformStatus || platformStatus.os === "windows"}
+                allowModifiersOnly={allowAdvancedHotkeys}
               />
               <p className="field-hint">
                 Segure para gravar e solte para transcrever. Clique em{" "}
                 <strong>Alterar</strong> e pressione a combinação desejada (ex:{" "}
                 <code>F9</code>, <code>Ctrl+Shift+Space</code>, <code>Alt+Space</code>
-                {(!platformStatus || platformStatus.os === "windows") && (
+                {allowAdvancedHotkeys && (
                   <>
                     {" "}
                     ou <code>Ctrl+Windows</code>
@@ -966,9 +1004,9 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 onChange={(hk) => setConfig({ ...config, secondary_hotkey: hk })}
                 placeholder="Desativado"
                 onClear={() => setConfig({ ...config, secondary_hotkey: "" })}
-                allowModifiersOnly={!platformStatus || platformStatus.os === "windows"}
+                allowModifiersOnly={allowAdvancedHotkeys}
               />
-              {(!platformStatus || platformStatus.os === "windows") ? (
+              {allowAdvancedHotkeys ? (
                 <>
                   <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
                     <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", alignSelf: "center", marginRight: "0.25rem" }}>
@@ -993,7 +1031,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 </>
               ) : (
                 <p className="field-hint">
-                  Configure uma tecla alternativa do teclado. Atalhos por botões laterais do mouse são suportados apenas no Windows.
+                  Configure uma tecla alternativa do teclado. Atalhos por botões laterais do mouse ou só modificadores no Linux exigem ativar o modo avançado (evdev) abaixo.
                 </p>
               )}
             </section>
@@ -1019,6 +1057,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 onChange={(hk) => setConfig({ ...config, hands_free_hotkey: hk })}
                 placeholder="Desativado"
                 onClear={() => setConfig({ ...config, hands_free_hotkey: "" })}
+                allowModifiersOnly={allowAdvancedHotkeys}
               />
               <p className="field-hint">
                 Toque uma vez para começar a gravar, toque de novo para parar, sem
@@ -1034,6 +1073,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 onChange={(hk) => setConfig({ ...config, repaste_hotkey: hk })}
                 placeholder="Desativado"
                 onClear={() => setConfig({ ...config, repaste_hotkey: "" })}
+                allowModifiersOnly={allowAdvancedHotkeys}
               />
               <p className="field-hint">
                 Cola de novo a última transcrição no app ativo, sem precisar
@@ -1041,8 +1081,142 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
               </p>
             </section>
           </div>
+
+          {platformStatus?.os === "linux" && (
+            <div className="settings-card">
+              <h3 className="card-title">Integração Avançada Linux (Wayland / GNOME)</h3>
+
+              {platformStatus.session_type === "wayland" && (
+                <>
+                  <section className="field">
+                    <label className="field-label">Colagem automática nativa no Wayland</label>
+                    <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={authorizingWaylandPaste}
+                        onClick={async () => {
+                          setAuthorizingWaylandPaste(true);
+                          setWaylandPasteFeedback(null);
+                          try {
+                            const res = await invoke<WaylandPasteAuthResponse>("authorize_wayland_paste");
+                            setWaylandPasteFeedback({ ok: res.authorized, message: res.message });
+                            invoke<PlatformStatus | null>("get_platform_status")
+                              .then((s) => s && s.os && setPlatformStatus(s))
+                              .catch(() => {});
+                          } catch (err) {
+                            setWaylandPasteFeedback({ ok: false, message: String(err) });
+                          } finally {
+                            setAuthorizingWaylandPaste(false);
+                          }
+                        }}
+                      >
+                        {authorizingWaylandPaste
+                          ? "Aguardando permissão..."
+                          : "Autorizar colagem automática (RemoteDesktop)"}
+                      </button>
+                      <span className="field-hint" style={{ margin: 0 }}>
+                        Status atual: <strong>{formatCap(platformStatus.auto_paste)}</strong>
+                      </span>
+                    </div>
+                    {waylandPasteFeedback && (
+                      <p
+                        className="field-hint"
+                        style={{
+                          color: waylandPasteFeedback.ok ? "var(--success)" : "var(--warning)",
+                          marginTop: "0.5rem",
+                        }}
+                      >
+                        {waylandPasteFeedback.message}
+                      </p>
+                    )}
+                    <p className="field-hint">
+                      Usa o portal oficial RemoteDesktop do sistema para enviar Ctrl+V em qualquer janela Wayland
+                      (Chrome, WhatsApp Web, VS Code) e salva a permissão para não perguntar novamente.
+                    </p>
+                  </section>
+
+                  <section className="field" style={{ marginTop: "1.5rem" }}>
+                    <label className="field-label">Atalho global do sistema via GNOME / Portal</label>
+                    <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        disabled={configuringWaylandShortcuts}
+                        onClick={async () => {
+                          setConfiguringWaylandShortcuts(true);
+                          setWaylandShortcutsFeedback(null);
+                          try {
+                            const msg = await invoke<string>("configure_wayland_shortcuts");
+                            setWaylandShortcutsFeedback({ ok: true, message: msg });
+                            invoke<PlatformStatus | null>("get_platform_status")
+                              .then((s) => s && s.os && setPlatformStatus(s))
+                              .catch(() => {});
+                          } catch (err) {
+                            setWaylandShortcutsFeedback({ ok: false, message: String(err) });
+                          } finally {
+                            setConfiguringWaylandShortcuts(false);
+                          }
+                        }}
+                      >
+                        {configuringWaylandShortcuts
+                          ? "Abrindo portal..."
+                          : "Configurar atalhos no Portal Wayland"}
+                      </button>
+                    </div>
+                    {waylandShortcutsFeedback && (
+                      <p
+                        className="field-hint"
+                        style={{
+                          color: waylandShortcutsFeedback.ok ? "var(--success)" : "var(--warning)",
+                          marginTop: "0.5rem",
+                        }}
+                      >
+                        {waylandShortcutsFeedback.message}
+                      </p>
+                    )}
+                    <p className="field-hint">
+                      Alternativa 100% garantida no Ubuntu GNOME: em Configurações do GNOME &gt; Teclado &gt; Atalhos Personalizados,
+                      crie um atalho executando <code>whisper_app --toggle-record</code> para gravar/parar de qualquer janela.
+                    </p>
+                  </section>
+                </>
+              )}
+
+              <section className="field" style={{ marginTop: platformStatus.session_type === "wayland" ? "1.5rem" : "0" }}>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.linux_evdev_enabled)}
+                    onChange={(e) =>
+                      setConfig({ ...config, linux_evdev_enabled: e.target.checked })
+                    }
+                  />
+                  <span>Modo avançado Linux (evdev) para Ctrl+Super e botões do mouse</span>
+                </label>
+                {evdevStatus && Boolean(config.linux_evdev_enabled) && (
+                  <p
+                    className="field-hint"
+                    style={{
+                      color: evdevStatus.active ? "var(--success)" : "var(--warning)",
+                      marginTop: "0.4rem",
+                    }}
+                  >
+                    {evdevStatus.active
+                      ? `Listener evdev ativo (${evdevStatus.readable_devices} dispositivo(s) lido(s)).`
+                      : evdevStatus.detail || "Listener evdev inativo."}
+                  </p>
+                )}
+                <p className="field-hint">
+                  Permite usar atalhos só de modificadores (como <code>Ctrl+Super</code>) e botões laterais do mouse em qualquer janela no Wayland ou X11.
+                  Requer acesso de leitura a <code>/dev/input</code>: execute <code>sudo usermod -aG input $USER</code> e faça logout/login uma vez.
+                </p>
+              </section>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {activeTab === "transcription" && (
         <div className="settings-tab-content">

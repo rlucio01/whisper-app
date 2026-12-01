@@ -253,7 +253,7 @@ pub fn clear_history<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 /// novo" em cada entrada do histórico.
 #[tauri::command]
 pub fn repaste_text<R: Runtime>(app: AppHandle<R>, text: String) -> Result<(), String> {
-    match insert::paste_text(&text, None).map_err(|e| format!("{:#}", e))? {
+    match insert::paste_text_with_app(Some(&app), &text, None).map_err(|e| format!("{:#}", e))? {
         insert::PasteOutcome::Pasted => {
             let _ = app.emit("text-inserted", ());
         }
@@ -703,6 +703,73 @@ pub async fn test_api_key(provider: String, api_key: String) -> Result<String, S
     .await
     .map_err(|e| format!("Tarefa de teste cancelada: {e}"))?
     .map_err(|e| format!("{:#}", e))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WaylandPasteAuthResponse {
+    pub authorized: bool,
+    pub method: String,
+    pub message: String,
+}
+
+/// Solicita autorização interativa do portal RemoteDesktop no Linux Wayland
+/// para habilitar Ctrl+V automático e salvar o restore_token no config.
+#[tauri::command]
+pub async fn authorize_wayland_paste<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<WaylandPasteAuthResponse, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            crate::wayland_paste::authorize_interactive(&app)
+        })
+        .await
+        .map_err(|e| format!("Tarefa cancelada: {e}"))??;
+        return Ok(WaylandPasteAuthResponse {
+            authorized: res.authorized,
+            method: res.method,
+            message: res.message,
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Ok(WaylandPasteAuthResponse {
+            authorized: false,
+            method: "unsupported".to_string(),
+            message: "Portal Wayland aplica-se apenas ao Linux Wayland.".to_string(),
+        })
+    }
+}
+
+/// Configura ou abre o diálogo nativo do portal GlobalShortcuts no Linux Wayland.
+#[tauri::command]
+pub async fn configure_wayland_shortcuts<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let cfg = app
+            .try_state::<SharedConfig>()
+            .and_then(|s| s.lock().ok().map(|g| g.clone()))
+            .unwrap_or_default();
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::wayland_shortcuts::configure_interactive(&app, &cfg)
+        })
+        .await
+        .map_err(|e| format!("Tarefa cancelada: {e}"))?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("Portal GlobalShortcuts aplica-se apenas ao Linux Wayland.".to_string())
+    }
+}
+
+/// Retorna o status atual do listener opt-in `/dev/input` (evdev) no Linux.
+#[tauri::command]
+pub fn get_linux_evdev_status() -> crate::modkey::LinuxEvdevStatus {
+    crate::modkey::linux_evdev_status()
 }
 
 

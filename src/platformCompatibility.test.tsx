@@ -3,6 +3,7 @@ import { render, screen, waitFor, fireEvent, act } from "@testing-library/react"
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import App from "./App";
+import Settings from "./Settings";
 import type { PlatformStatus } from "./platformTypes";
 
 describe("Linux & Wayland compatibility UI", () => {
@@ -146,5 +147,109 @@ describe("Linux & Wayland compatibility UI", () => {
         "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
       )
     ).toBeInTheDocument();
+  });
+
+  it("exposes Linux Wayland integration controls and evdev toggle in Settings hotkeys tab", async () => {
+    const waylandStatus: PlatformStatus = {
+      os: "linux",
+      arch: "x86_64",
+      distro_name: "Ubuntu 26.04 LTS",
+      distro_version: "26.04",
+      desktop_env: "ubuntu:GNOME",
+      session_type: "wayland",
+      has_xwayland: true,
+      tray: { status: "available", detail: null },
+      global_hotkeys: { status: "partial", detail: "Atalhos via XWayland" },
+      auto_paste: { status: "partial", detail: "Requer portal RemoteDesktop" },
+      overlay: { status: "partial", detail: null },
+      active_app_detection: { status: "unavailable", detail: null },
+      warnings: [],
+      log_path: null,
+    };
+
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "get_platform_status") return waylandStatus;
+      if (cmd === "get_linux_evdev_status") {
+        return {
+          enabled: false,
+          active: false,
+          readable_devices: 0,
+          permission_denied: false,
+          detail: null,
+        };
+      }
+      if (cmd === "authorize_wayland_paste") {
+        return {
+          authorized: true,
+          method: "xdg-desktop-portal",
+          message: "Colagem automática autorizada no Wayland e salva para os próximos usos.",
+        };
+      }
+      if (cmd === "get_config") {
+        return {
+          provider: "groq",
+          openai_api_key: "",
+          anthropic_api_key: "",
+          openrouter_api_key: "",
+          groq_api_key: "gsk_test",
+          gemini_api_key: "",
+          xai_api_key: "",
+          llm_model: "llama-3.3-70b-versatile",
+          visual_indicator: "both",
+          overlay_position: "top",
+          overlay_style: { scale: 1, opacity: 1, accent_color: "#f97316" },
+          hotkey: "F9",
+          hands_free_hotkey: "",
+          repaste_hotkey: "",
+          transcription_provider: "local",
+          transcription_language: "pt",
+          whisper_model: "parakeet_v3",
+          microphone: "default",
+          adapt_prompt_to_active_app: true,
+          sound_feedback: true,
+          skip_llm_formatting: false,
+          start_minimized: false,
+          mute_audio_while_recording: false,
+          linux_evdev_enabled: false,
+          onboarding_completed: true,
+        };
+      }
+      return null;
+    });
+
+    const updaterStub = {
+      status: "idle",
+      currentVersion: "1.4.3",
+      newVersion: null,
+      notes: null,
+      progress: 0,
+      error: null,
+      check: vi.fn(),
+      install: vi.fn(),
+      dismiss: vi.fn(),
+    } as unknown as Parameters<typeof Settings>[0]["updater"];
+
+    render(<Settings onBack={() => {}} updater={updaterStub} initialTab="hotkeys" />);
+
+    expect(
+      await screen.findByText("Integração Avançada Linux (Wayland / GNOME)")
+    ).toBeInTheDocument();
+    expect(screen.getByText(/whisper_app --toggle-record/)).toBeInTheDocument();
+
+    const authBtn = screen.getByRole("button", {
+      name: "Autorizar colagem automática (RemoteDesktop)",
+    });
+    fireEvent.click(authBtn);
+
+    expect(
+      await screen.findByText(
+        "Colagem automática autorizada no Wayland e salva para os próximos usos."
+      )
+    ).toBeInTheDocument();
+
+    const evdevCheckbox = screen.getByRole("checkbox", {
+      name: /Modo avançado Linux \(evdev\)/i,
+    });
+    expect(evdevCheckbox).not.toBeChecked();
   });
 });

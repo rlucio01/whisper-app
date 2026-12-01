@@ -259,7 +259,7 @@ fn llm_thread_loop<R: Runtime>(
         // durante os segundos de transcrição/formatação). Falha aqui não
         // bloqueia — o usuário ainda vê o texto na UI e pode copiar manualmente.
         let target_hwnd = captured_active_app.as_ref().and_then(|a| a.target_hwnd);
-        let pasted = match insert::paste_text(&final_text, target_hwnd) {
+        let pasted = match insert::paste_text_with_app(Some(&app), &final_text, target_hwnd) {
             Ok(insert::PasteOutcome::Pasted) => {
                 let _ = app.emit("text-inserted", ());
                 true

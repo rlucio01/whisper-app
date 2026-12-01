@@ -421,6 +421,16 @@ pub struct AppConfig {
     /// Indica se o tutorial/onboarding de primeiro acesso já foi concluído ou dispensado.
     #[serde(default)]
     pub onboarding_completed: bool,
+
+    /// Token persistente do portal XDG RemoteDesktop no Linux Wayland
+    /// (evita pedir permissão do sistema a cada ditado).
+    #[serde(default)]
+    pub wayland_portal_restore_token: String,
+
+    /// Habilita captura opcional via /dev/input (evdev) no Linux para atalhos
+    /// só com modificadores (ex: Ctrl+Super) e botões extras do mouse.
+    #[serde(default)]
+    pub linux_evdev_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -521,6 +531,8 @@ impl Default for AppConfig {
             danger_accept_invalid_certs: false,
             previous_skip_llm_formatting: None,
             onboarding_completed: false,
+            wayland_portal_restore_token: String::new(),
+            linux_evdev_enabled: false,
         }
     }
 }

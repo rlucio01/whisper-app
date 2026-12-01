@@ -45,6 +45,7 @@ use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 use crate::diag_log;
 #[cfg(target_os = "linux")]
 use crate::platform::{self, DisplayServer};
+use tauri::{AppHandle, Runtime};
 
 /// Resultado da tentativa de inserção no aplicativo ativo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,11 +67,22 @@ pub enum PasteOutcome {
 ///
 /// Bloqueia por ~250ms (waits do clipboard/paste). Chamar em uma thread
 /// dedicada (não bloqueia UI porque já é chamado do LlmService thread).
+#[allow(dead_code)]
 pub fn paste_text(text: &str, target_hwnd: Option<isize>) -> Result<PasteOutcome> {
+    paste_text_with_app::<tauri::Wry>(None, text, target_hwnd)
+}
+
+/// Variante com `AppHandle` opcional: no Linux Wayland permite consultar e
+/// salvar o `restore_token` do portal RemoteDesktop no `config.json`.
+pub fn paste_text_with_app<R: Runtime>(
+    app: Option<&AppHandle<R>>,
+    text: &str,
+    target_hwnd: Option<isize>,
+) -> Result<PasteOutcome> {
     #[cfg(target_os = "linux")]
     {
         match platform::current_display_server() {
-            DisplayServer::Wayland => return copy_only_wayland(text),
+            DisplayServer::Wayland => return paste_text_wayland(app, text),
             DisplayServer::Headless => {
                 return Err(anyhow!(
                     "Nenhuma sessão gráfica ativa para acessar a área de transferência."
@@ -80,6 +92,9 @@ pub fn paste_text(text: &str, target_hwnd: Option<isize>) -> Result<PasteOutcome
             DisplayServer::Windows | DisplayServer::MacOS => {}
         }
     }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
 
     paste_text_standard(text, target_hwnd)
 }
@@ -190,31 +205,82 @@ fn paste_text_x11(text: &str) -> Result<PasteOutcome> {
 }
 
 #[cfg(target_os = "linux")]
-fn copy_only_wayland(text: &str) -> Result<PasteOutcome> {
+fn paste_text_wayland<R: Runtime>(
+    app: Option<&AppHandle<R>>,
+    text: &str,
+) -> Result<PasteOutcome> {
+    let saved = get_wayland_clipboard();
+    set_wayland_clipboard(text)?;
+    thread::sleep(Duration::from_millis(50));
+
+    match crate::wayland_paste::try_paste_ctrl_v(app) {
+        Ok(()) => {
+            thread::sleep(Duration::from_millis(200));
+            if let Some(original) = saved {
+                let _ = set_wayland_clipboard(&original);
+            }
+            Ok(PasteOutcome::Pasted)
+        }
+        Err(failure) => {
+            // Não restauramos o clipboard anterior: o usuário precisa do texto
+            // pronto na área de transferência para colar manualmente com Ctrl+V.
+            let reason = failure.user_reason();
+            Ok(PasteOutcome::CopiedOnly {
+                reason: if reason.trim().is_empty() {
+                    "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
+                        .to_string()
+                } else {
+                    reason
+                },
+            })
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn get_wayland_clipboard() -> Option<String> {
+    if platform::command_exists("wl-paste") {
+        use std::process::{Command, Stdio};
+        if let Ok(output) = Command::new("wl-paste")
+            .arg("-n")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(text) = String::from_utf8(output.stdout) {
+                    return Some(text);
+                }
+            }
+        }
+    }
+    if platform::has_x11_display() {
+        if let Ok(mut clipboard) = Clipboard::new() {
+            return clipboard.get_text().ok();
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn set_wayland_clipboard(text: &str) -> Result<()> {
     // 1. Tenta `wl-copy` (Wayland nativo, não depende de XWayland).
     if platform::command_exists("wl-copy") {
         if let Ok(()) = copy_via_wl_copy(text) {
-            return Ok(PasteOutcome::CopiedOnly {
-                reason: "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
-                    .to_string(),
-            });
+            return Ok(());
         }
         diag_log::warn("insert", "wl-copy falhou; tentando fallback via XWayland clipboard.");
     }
 
     // 2. Fallback via arboard (XWayland bridge quando $DISPLAY está ativo).
-    //    NÃO restauramos o clipboard anterior, porque no Wayland não simulamos
-    //    Ctrl+V em janelas nativas — o usuário precisa do texto pronto para colar.
     if platform::has_x11_display() {
         let mut clipboard =
             Clipboard::new().context("falha ao acessar clipboard via XWayland")?;
         clipboard
             .set_text(text.to_string())
             .context("falha ao copiar texto para o clipboard via XWayland")?;
-        return Ok(PasteOutcome::CopiedOnly {
-            reason: "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
-                .to_string(),
-        });
+        return Ok(());
     }
 
     Err(anyhow!(

@@ -28,3 +28,17 @@ export interface PlatformStatus {
   warnings: PlatformWarning[];
   log_path?: string | null;
 }
+
+export interface LinuxEvdevStatus {
+  enabled: boolean;
+  active: boolean;
+  readable_devices: number;
+  permission_denied: boolean;
+  detail?: string | null;
+}
+
+export interface WaylandPasteAuthResponse {
+  authorized: boolean;
+  method: string;
+  message: string;
+}
