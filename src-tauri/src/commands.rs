@@ -749,6 +749,7 @@ pub async fn configure_wayland_shortcuts<R: Runtime>(
 ) -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
+        use tauri::Manager;
         let cfg = app
             .try_state::<SharedConfig>()
             .and_then(|s| s.lock().ok().map(|g| g.clone()))

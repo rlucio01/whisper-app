@@ -87,9 +87,9 @@ windows-sys = { version = "0.60", features = [
 # Portais XDG Desktop (RemoteDesktop / GlobalShortcuts no Wayland) e leitura
 # opcional via evdev (/dev/input) para atalhos avançados no Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = "0.14"
+ashpd = { version = "0.14", features = ["remote_desktop", "global_shortcuts"] }
 futures-util = "0.3"
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 evdev = "0.13"
 
 
