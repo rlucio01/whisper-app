@@ -545,7 +545,14 @@ fn default_target_language() -> String {
 }
 
 fn default_hotkey() -> String {
-    "Ctrl+Super".to_string()
+    #[cfg(target_os = "windows")]
+    {
+        "Ctrl+Super".to_string()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "F9".to_string()
+    }
 }
 
 fn default_translate_toggle_hotkey() -> String {
@@ -634,7 +641,11 @@ mod tests {
     fn test_default_config_validity() {
         let cfg = AppConfig::default();
         assert_eq!(cfg.provider, LlmProvider::Openai);
-        assert_eq!(cfg.hotkey, "Ctrl+Super");
+        if cfg!(target_os = "windows") {
+            assert_eq!(cfg.hotkey, "Ctrl+Super");
+        } else {
+            assert_eq!(cfg.hotkey, "F9");
+        }
         assert_eq!(cfg.transcription_provider, TranscriptionProvider::Local);
         assert_eq!(cfg.whisper_model, WhisperModel::ParakeetV3);
         assert_eq!(cfg.overlay.scale, 0.75);
@@ -649,7 +660,11 @@ mod tests {
         assert!(parsed.is_ok(), "Falha ao deserializar JSON vazio: {:?}", parsed.err());
         let cfg = parsed.unwrap();
         assert_eq!(cfg.provider, LlmProvider::Openai);
-        assert_eq!(cfg.hotkey, "Ctrl+Super");
+        if cfg!(target_os = "windows") {
+            assert_eq!(cfg.hotkey, "Ctrl+Super");
+        } else {
+            assert_eq!(cfg.hotkey, "F9");
+        }
         assert_eq!(cfg.transcription_provider, TranscriptionProvider::Local);
     }
 

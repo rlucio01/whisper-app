@@ -67,12 +67,10 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libasound2-dev \
             libssl-dev \
-            libxdo-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
             libx11-dev \
-            libxtst-dev \
             cmake \
             ninja-build \
             clang

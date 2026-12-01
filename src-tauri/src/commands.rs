@@ -156,6 +156,30 @@ pub fn set_autostart<R: Runtime>(app: AppHandle<R>, enable: bool) -> Result<(), 
     }
 }
 
+/// Retorna as capacidades de plataforma e avisos de compatibilidade Linux/Wayland/X11.
+#[tauri::command]
+pub fn get_platform_status(
+    state: State<'_, crate::platform::SharedPlatformStatus>,
+) -> Result<crate::platform::PlatformStatus, String> {
+    let guard = state
+        .lock()
+        .map_err(|_| "platform status mutex envenenado".to_string())?;
+    Ok(guard.clone())
+}
+
+/// Abre a pasta onde ficam os logs diagnósticos (`app.log`, `crash.log`).
+#[tauri::command]
+pub fn open_logs_folder() -> Result<(), String> {
+    let path = crate::diag_log::log_file_path()
+        .ok_or_else(|| "pasta de logs indisponível".to_string())?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "caminho de logs sem diretório pai".to_string())?;
+    let _ = std::fs::create_dir_all(parent);
+    tauri_plugin_opener::open_path(parent, None::<&str>).map_err(|e| format!("{:#}", e))?;
+    Ok(())
+}
+
 /// Abre o file explorer na pasta que contém o `config.json`.
 /// Útil para o usuário conferir onde os dados estão salvos.
 #[tauri::command]
@@ -228,8 +252,16 @@ pub fn clear_history<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 /// pipeline normal — clipboard + Ctrl/Cmd+V). Usado pelo botão "colar de
 /// novo" em cada entrada do histórico.
 #[tauri::command]
-pub fn repaste_text(text: String) -> Result<(), String> {
-    insert::paste_text(&text, None).map_err(|e| format!("{:#}", e))
+pub fn repaste_text<R: Runtime>(app: AppHandle<R>, text: String) -> Result<(), String> {
+    match insert::paste_text(&text, None).map_err(|e| format!("{:#}", e))? {
+        insert::PasteOutcome::Pasted => {
+            let _ = app.emit("text-inserted", ());
+        }
+        insert::PasteOutcome::CopiedOnly { reason } => {
+            let _ = app.emit("text-copied-only", reason);
+        }
+    }
+    Ok(())
 }
 
 /// Cancela a gravação em curso sem transcrever nem colar nada. Usado pelo

@@ -14,17 +14,19 @@ Rust (src-tauri/src/)         - lógica de sistema:
   ├── audio_decode             decodificação pura em Rust (symphonia) de MP3/OGG/WAV/FLAC/M4A/AAC
   ├── commands                 comandos Tauri chamáveis do frontend
   ├── config                   settings persistentes em JSON e auto-save
+  ├── diag_log                 logs diagnósticos em arquivo (`app.log` / `crash.log`) sem dados sensíveis
   ├── dictionary               dicionário pessoal, regras de substituição e frequência
   ├── gpu_runtime              gerenciamento e teste de IA local (GPU/CPU)
   ├── hardware                 detecção de adaptadores de vídeo via DXGI
   ├── history                  histórico de ditados (JSON Lines em disco)
   ├── hotkey                   atalhos globais (PTT principal/secundário, hands-free, recolar, tradução)
-  ├── insert                   clipboard + Ctrl+V via enigo + arboard
-  ├── lib                      inicialização, serviços, tray e ciclo de vida
+  ├── insert                   clipboard + Ctrl+V via enigo + arboard (com fallback Wayland)
+  ├── lib                      inicialização resiliente, serviços, tray e ciclo de vida
   ├── llm                      OpenAI/Anthropic/OpenRouter/Groq/Gemini/xAI para reformatar, traduzir e atas
   ├── meeting                  gravação de reuniões ao vivo (WASAPI thread-safe), diarização e atas
   ├── models                   download e gerenciamento dos modelos Whisper
   ├── modkey                   hook Win32 de teclado e mouse de baixo nível (Mouse 4/5/Meio)
+  ├── platform                 detecção de sessão Linux (Wayland vs X11), capacidades e avisos
   ├── sound                    feedback sonoro de início/fim de gravação e toggle de tradução
   ├── system_audio             captura/mute de áudio do sistema
   ├── transcription            whisper.cpp local OU cloud APIs (OpenAI/Groq)
@@ -44,13 +46,27 @@ Fluxo do usuário:
   (fonte de bugs sutis tipo a UI mostrar um hotkey desatualizado se o
   processo errado responde ao `get_config`). O callback do plugin só foca a
   janela da instância existente.
-- **Hook de panic gravando em `crash.log`** (`install_panic_hook` em
-  `lib.rs`, instalado antes de qualquer outra coisa em `run()`): o profile
-  de release usa `panic = "abort"`, então um panic em qualquer thread,
-  inclusive dentro do `setup()`, como os `.expect()` de criação do client
-  HTTP em `llm.rs`/`transcription.rs`, mata o processo inteiro sem deixar
-  rastro nenhum (nem no Event Viewer). Isso explica falhas tipo "o app não
-  abriu depois que o Windows iniciou" sem nenhum log para investigar.
+- **Hook de panic gravando em `crash.log` e logs em `app.log`** (`install_panic_hook` em
+  `lib.rs` + `diag_log.rs`): o profile de release usa `panic = "abort"`, então um
+  panic em qualquer thread mata o processo sem deixar rastro se não for capturado.
+  O hook resolve o diretório de dados cross-platform (`APPDATA` no Windows,
+  `Application Support` no macOS, `XDG_DATA_HOME`/`~/.local/share` no Linux),
+  imprime no `stderr` e grava em `crash.log`. Eventos de boot/subsistemas são
+  gravados em `app.log` sem nunca registrar texto transcrito ou chaves de API.
+- **Compatibilidade Linux Desktop (Wayland vs X11) e Degradação Graciosa**:
+  - `default_hotkey()` usa `"Ctrl+Super"` no Windows (via `modkey.rs`) e `"F9"` em
+    Linux/macOS (`Shortcut::from_str` não aceita combinações só de modificador).
+  - `hotkey::register()` e `build_tray()` no `setup()` não derrubam o aplicativo em
+    caso de falha: recursos opcionais indisponíveis (ex: atalhos globais em Wayland
+    puro, `libayatana-appindicator3` ausente) degradam graciosamente e atualizam
+    `PlatformStatus` (`get_platform_status`), exibindo aviso contextual na UI apenas
+    quando há limitação real.
+  - Em Wayland, `insert::paste_text()` prioriza `wl-copy` (com fallback para `arboard`
+    via XWayland) e mantém o texto copiado no clipboard (sem restaurar o anterior),
+    emitindo `text-copied-only` em vez de tentar XTest `Ctrl+V` que não atinge
+    janelas Wayland nativas. No X11, Windows e macOS mantém clipboard + Ctrl/Cmd+V.
+  - Quando o tray não está disponível, fechar a janela principal encerra o app em
+    vez de escondê-la e `start_minimized` é ignorado no boot.
 - **whisper-rs 0.16** (não 0.14, que tinha bug no tamanho de `whisper_full_params`).
 - **cpal em thread dedicada** com `mpsc::channel`: `cpal::Stream` é `!Send`
   no Windows (WASAPI usa thread-local state), então guarda-lo num state

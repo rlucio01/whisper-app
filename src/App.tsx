@@ -14,6 +14,7 @@ import {
 import { playBeep, type SoundKind } from "./sound";
 import { useUpdater } from "./useUpdater";
 import OnboardingModal from "./OnboardingModal";
+import type { PlatformStatus } from "./platformTypes";
 import "./App.css";
 
 type Status =
@@ -47,6 +48,9 @@ function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [hasNoAiKey, setHasNoAiKey] = useState(false);
   const [dismissedPromo, setDismissedPromo] = useState(false);
+  const [platformStatus, setPlatformStatus] = useState<PlatformStatus | null>(null);
+  const [dismissedWarnings, setDismissedWarnings] = useState(false);
+  const [copiedOnlyNotice, setCopiedOnlyNotice] = useState<string | null>(null);
   const isPttActiveLocalRef = useRef(false);
   const heldModsRef = useRef(new Set<string>());
   const statusRef = useRef(status);
@@ -56,6 +60,11 @@ function App() {
 
   useEffect(() => {
     invoke<string>("get_app_version").then(setAppVersion).catch(() => {});
+    invoke<PlatformStatus | null>("get_platform_status")
+      .then((s) => {
+        if (s && Array.isArray(s.warnings)) setPlatformStatus(s);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -127,9 +136,18 @@ function App() {
     );
 
     track(
+      listen<PlatformStatus>("platform-status-updated", (e) => {
+        if (e.payload && Array.isArray(e.payload.warnings)) {
+          setPlatformStatus(e.payload);
+        }
+      })
+    );
+
+    track(
       listen("hotkey-pressed", () => {
         setStatus("recording");
         setErrorMsg(null);
+        setCopiedOnlyNotice(null);
         setFormattedText(null);
       })
     );
@@ -149,6 +167,16 @@ function App() {
       listen<string>("format-complete", (e) => {
         setStatus("complete");
         setFormattedText(e.payload);
+      })
+    );
+    track(
+      listen("text-inserted", () => {
+        setCopiedOnlyNotice(null);
+      })
+    );
+    track(
+      listen<string>("text-copied-only", (e) => {
+        setCopiedOnlyNotice(e.payload);
       })
     );
     track(
@@ -406,6 +434,47 @@ function App() {
           <span>{statusLabel[status]}</span>
         </section>
 
+        {platformStatus && platformStatus.warnings.length > 0 && !dismissedWarnings && (
+          <section className="platform-warning-container" style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            {platformStatus.warnings.map((w) => (
+              <div
+                key={w.code}
+                className={`platform-warning-banner ${w.severity === "warning" ? "severity-warning" : ""}`}
+                role="status"
+              >
+                <div className="platform-warning-content">
+                  <span className="platform-warning-title">{w.title}</span>
+                  <span className="platform-warning-msg">{w.message}</span>
+                </div>
+                <div style={{ display: "flex", gap: "0.35rem", flexShrink: 0, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn-secondary btn-small"
+                    onClick={() => {
+                      setSettingsTab("updates");
+                      setView("settings");
+                    }}
+                  >
+                    Diagnóstico
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setDismissedWarnings(true)}
+                    title="Dispensar aviso"
+                    aria-label="Dispensar aviso"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+
         {hasNoAiKey && !dismissedPromo && !showOnboarding && (
           <section className="onboarding-promo-banner" style={{ margin: "0.25rem 0" }}>
             <div className="promo-banner-text">
@@ -469,6 +538,12 @@ function App() {
           <section className="transcript transcript-raw">
             <p className="label">Transcrição bruta:</p>
             <p className="transcript-text">{rawTranscript}</p>
+          </section>
+        )}
+
+        {copiedOnlyNotice && (
+          <section className="copied-only-notice" role="status">
+            {copiedOnlyNotice}
           </section>
         )}
 

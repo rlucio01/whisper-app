@@ -41,6 +41,22 @@ use anyhow::{anyhow, Context, Result};
 use arboard::Clipboard;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
+#[cfg(target_os = "linux")]
+use crate::diag_log;
+#[cfg(target_os = "linux")]
+use crate::platform::{self, DisplayServer};
+
+/// Resultado da tentativa de inserção no aplicativo ativo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteOutcome {
+    /// Texto copiado e colado automaticamente via Ctrl+V / Cmd+V.
+    Pasted,
+    /// Texto mantido na área de transferência sem colagem automática
+    /// (ex: restrição de segurança do Wayland ou falha na simulação de teclado).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    CopiedOnly { reason: String },
+}
+
 /// Cola o texto formatado no aplicativo ativo (via clipboard + Ctrl+V).
 ///
 /// `target_hwnd` (Windows only, `None` nos outros SOs ou quando não há uma
@@ -50,7 +66,25 @@ use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 ///
 /// Bloqueia por ~250ms (waits do clipboard/paste). Chamar em uma thread
 /// dedicada (não bloqueia UI porque já é chamado do LlmService thread).
-pub fn paste_text(text: &str, target_hwnd: Option<isize>) -> Result<()> {
+pub fn paste_text(text: &str, target_hwnd: Option<isize>) -> Result<PasteOutcome> {
+    #[cfg(target_os = "linux")]
+    {
+        match platform::current_display_server() {
+            DisplayServer::Wayland => return copy_only_wayland(text),
+            DisplayServer::Headless => {
+                return Err(anyhow!(
+                    "Nenhuma sessão gráfica ativa para acessar a área de transferência."
+                ));
+            }
+            DisplayServer::X11 => return paste_text_x11(text),
+            DisplayServer::Windows | DisplayServer::MacOS => {}
+        }
+    }
+
+    paste_text_standard(text, target_hwnd)
+}
+
+fn paste_text_standard(text: &str, target_hwnd: Option<isize>) -> Result<PasteOutcome> {
     // 1. Salvar clipboard atual (só o texto — outros formatos ficam perdidos).
     let mut clipboard = Clipboard::new().context("falha ao acessar clipboard")?;
     let saved = clipboard.get_text().ok();
@@ -107,6 +141,112 @@ pub fn paste_text(text: &str, target_hwnd: Option<isize>) -> Result<()> {
         let _ = clipboard.set_text(original);
     }
 
+    Ok(PasteOutcome::Pasted)
+}
+
+#[cfg(target_os = "linux")]
+fn paste_text_x11(text: &str) -> Result<PasteOutcome> {
+    let mut clipboard = Clipboard::new().context("falha ao acessar clipboard X11")?;
+    let saved = clipboard.get_text().ok();
+    clipboard
+        .set_text(text.to_string())
+        .context("falha ao escrever no clipboard X11")?;
+
+    thread::sleep(Duration::from_millis(50));
+
+    let sim_res = (|| -> Result<()> {
+        let mut enigo =
+            Enigo::new(&Settings::default()).map_err(|e| anyhow!("falha ao criar enigo: {}", e))?;
+        enigo
+            .key(Key::Control, Direction::Press)
+            .map_err(|e| anyhow!("falha ao pressionar Ctrl: {}", e))?;
+        enigo
+            .key(Key::Unicode('v'), Direction::Click)
+            .map_err(|e| anyhow!("falha ao pressionar V: {}", e))?;
+        enigo
+            .key(Key::Control, Direction::Release)
+            .map_err(|e| anyhow!("falha ao soltar Ctrl: {}", e))?;
+        Ok(())
+    })();
+
+    if let Err(e) = sim_res {
+        // Mantém o texto transcrito no clipboard para o usuário colar manualmente.
+        diag_log::warn(
+            "insert",
+            &format!("Falha ao simular Ctrl+V no X11; mantendo texto no clipboard: {:#}", e),
+        );
+        return Ok(PasteOutcome::CopiedOnly {
+            reason: "Texto copiado para a área de transferência (cole manualmente com Ctrl+V)."
+                .to_string(),
+        });
+    }
+
+    thread::sleep(Duration::from_millis(200));
+    if let Some(original) = saved {
+        let _ = clipboard.set_text(original);
+    }
+
+    Ok(PasteOutcome::Pasted)
+}
+
+#[cfg(target_os = "linux")]
+fn copy_only_wayland(text: &str) -> Result<PasteOutcome> {
+    // 1. Tenta `wl-copy` (Wayland nativo, não depende de XWayland).
+    if platform::command_exists("wl-copy") {
+        if let Ok(()) = copy_via_wl_copy(text) {
+            return Ok(PasteOutcome::CopiedOnly {
+                reason: "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
+                    .to_string(),
+            });
+        }
+        diag_log::warn("insert", "wl-copy falhou; tentando fallback via XWayland clipboard.");
+    }
+
+    // 2. Fallback via arboard (XWayland bridge quando $DISPLAY está ativo).
+    //    NÃO restauramos o clipboard anterior, porque no Wayland não simulamos
+    //    Ctrl+V em janelas nativas — o usuário precisa do texto pronto para colar.
+    if platform::has_x11_display() {
+        let mut clipboard =
+            Clipboard::new().context("falha ao acessar clipboard via XWayland")?;
+        clipboard
+            .set_text(text.to_string())
+            .context("falha ao copiar texto para o clipboard via XWayland")?;
+        return Ok(PasteOutcome::CopiedOnly {
+            reason: "Texto copiado para a área de transferência. No Wayland, cole com Ctrl+V."
+                .to_string(),
+        });
+    }
+
+    Err(anyhow!(
+        "Não foi possível copiar para a área de transferência no Wayland (instale 'wl-clipboard' para suporte nativo)."
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn copy_via_wl_copy(text: &str) -> Result<()> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new("wl-copy")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("falha ao iniciar wl-copy")?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(text.as_bytes())
+            .context("falha ao enviar texto para wl-copy")?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .context("falha ao aguardar wl-copy")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!("wl-copy retornou erro: {}", stderr.trim()));
+    }
     Ok(())
 }
 

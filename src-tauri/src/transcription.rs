@@ -97,9 +97,13 @@ impl TranscriptionService {
             builder = builder.danger_accept_invalid_certs(true);
         }
 
-        let client = builder
-            .build()
-            .expect("falha ao criar HTTP client de transcrição");
+        let client = builder.build().unwrap_or_else(|e| {
+            crate::diag_log::error(
+                "transcription",
+                &format!("Falha ao construir HTTP client de transcrição ({e}); usando cliente padrão."),
+            );
+            reqwest::blocking::Client::new()
+        });
 
         thread::spawn(move || transcription_thread_loop(cmd_rx, app, client));
 

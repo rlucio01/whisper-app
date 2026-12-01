@@ -12,6 +12,7 @@ import {
 import { playBeep } from "./sound";
 import type { useUpdater } from "./useUpdater";
 import OnboardingModal from "./OnboardingModal";
+import type { FeatureCapability, PlatformStatus } from "./platformTypes";
 
 // Tipo espelhando `AppConfig` no Rust (config.rs).
 type Provider =
@@ -305,6 +306,17 @@ export type SettingsTab =
   | "usage"
   | "updates";
 
+function formatCap(cap: FeatureCapability): string {
+  switch (cap.status) {
+    case "available":
+      return "Disponível";
+    case "partial":
+      return "Parcial";
+    case "unavailable":
+      return "Indisponível";
+  }
+}
+
 function getUsageBadgeClass(percent: number): "safe" | "warning" | "danger" {
   if (percent >= 85) return "danger";
   if (percent >= 60) return "warning";
@@ -350,6 +362,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
   const [showTutorial, setShowTutorial] = useState(false);
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [platformStatus, setPlatformStatus] = useState<PlatformStatus | null>(null);
 
   async function handleTestActiveKey() {
     if (!config) return;
@@ -547,11 +560,22 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
     invoke<HardwareReport>("get_hardware_info")
       .then(setHardware)
       .catch((e) => console.error("Falha ao detectar hardware:", e));
+    invoke<PlatformStatus | null>("get_platform_status")
+      .then((s) => {
+        if (s && s.os) setPlatformStatus(s);
+      })
+      .catch(() => {});
 
     refreshGpuStatus();
 
     const unlistens: UnlistenFn[] = [];
     const track = (p: Promise<UnlistenFn>) => p.then((fn) => unlistens.push(fn));
+
+    track(
+      listen<PlatformStatus>("platform-status-updated", (e) => {
+        if (e.payload && e.payload.os) setPlatformStatus(e.payload);
+      })
+    );
 
     track(
       listen<GpuRuntimeProgress>("gpu-runtime-download-progress", (e) => {
@@ -814,10 +838,9 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 <span>Silenciar áudio do sistema ao ditar</span>
               </label>
               <p className="field-hint">
-                Muta automaticamente o som do Windows (músicas, vídeos ou chamadas)
-                enquanto você estiver gravando para evitar que ruídos externos
-                atrapalhem a transcrição. O som volta ao normal no instante em que
-                você solta a tecla ou conclui o ditado.
+                {platformStatus && platformStatus.os !== "windows"
+                  ? "Silenciamento automático de áudio do sistema está disponível apenas no Windows."
+                  : "Muta automaticamente o som do Windows (músicas, vídeos ou chamadas) enquanto você estiver gravando para evitar que ruídos externos atrapalhem a transcrição. O som volta ao normal no instante em que você solta a tecla ou conclui o ditado."}
               </p>
             </section>
 
@@ -862,7 +885,11 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                   disabled={autostart === null}
                   onChange={(e) => toggleAutostart(e.target.checked)}
                 />
-                <span>Iniciar automaticamente com o Windows</span>
+                <span>
+                  {platformStatus && platformStatus.os !== "windows"
+                    ? "Iniciar automaticamente com o sistema"
+                    : "Iniciar automaticamente com o Windows"}
+                </span>
               </label>
               <p className="field-hint">
                 O aplicativo inicia automaticamente minimizado na bandeja do sistema ao ligar o computador.
@@ -881,7 +908,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 <span>Iniciar apenas na bandeja do sistema</span>
               </label>
               <p className="field-hint">
-                Ao abrir o app (manualmente ou junto com o Windows), a janela
+                Ao abrir o app (manualmente ou junto com o sistema), a janela
                 principal fica escondida, exibindo apenas o ícone na bandeja. O atalho
                 de ditado continua funcionando normalmente.
               </p>
@@ -894,17 +921,41 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
         <div className="settings-tab-content">
           <div className="settings-card">
             <h3 className="card-title">Atalhos do Teclado</h3>
+            {platformStatus?.os === "linux" && platformStatus.global_hotkeys.detail && (
+              <div
+                className={`platform-warning-banner ${
+                  platformStatus.global_hotkeys.status === "unavailable" ? "severity-warning" : ""
+                }`}
+                style={{ marginBottom: "1rem" }}
+              >
+                <div className="platform-warning-content">
+                  <span className="platform-warning-title">
+                    Compatibilidade Linux ({platformStatus.session_type.toUpperCase()})
+                  </span>
+                  <span className="platform-warning-msg">
+                    {platformStatus.global_hotkeys.detail}
+                  </span>
+                </div>
+              </div>
+            )}
             <section className="field">
               <label className="field-label">Atalho global (push-to-talk)</label>
               <HotkeyCapture
                 value={config.hotkey}
                 onChange={(hk) => setConfig({ ...config, hotkey: hk })}
+                allowModifiersOnly={!platformStatus || platformStatus.os === "windows"}
               />
               <p className="field-hint">
                 Segure para gravar e solte para transcrever. Clique em{" "}
                 <strong>Alterar</strong> e pressione a combinação desejada (ex:{" "}
-                <code>F9</code>, <code>Ctrl+Shift+Space</code>, <code>Alt+Space</code>{" "}
-                ou <code>Ctrl+Windows</code>).
+                <code>F9</code>, <code>Ctrl+Shift+Space</code>, <code>Alt+Space</code>
+                {(!platformStatus || platformStatus.os === "windows") && (
+                  <>
+                    {" "}
+                    ou <code>Ctrl+Windows</code>
+                  </>
+                )}
+                ).
               </p>
             </section>
 
@@ -915,27 +966,36 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                 onChange={(hk) => setConfig({ ...config, secondary_hotkey: hk })}
                 placeholder="Desativado"
                 onClear={() => setConfig({ ...config, secondary_hotkey: "" })}
+                allowModifiersOnly={!platformStatus || platformStatus.os === "windows"}
               />
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
-                <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", alignSelf: "center", marginRight: "0.25rem" }}>
-                  Botões do Mouse:
-                </span>
-                {MOUSE_HOTKEY_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`btn-secondary btn-small ${config.secondary_hotkey === p.id ? "active" : ""}`}
-                    onClick={() => setConfig({ ...config, secondary_hotkey: p.id })}
-                    title={p.desc}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <p className="field-hint">
-                Dispare a gravação usando um botão extra do mouse (Mouse 4 / Mouse 5 laterais ou botão do meio)
-                ou configure uma tecla alternativa do teclado. Funciona em paralelo ao atalho principal.
-              </p>
+              {(!platformStatus || platformStatus.os === "windows") ? (
+                <>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" }}>
+                    <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", alignSelf: "center", marginRight: "0.25rem" }}>
+                      Botões do Mouse:
+                    </span>
+                    {MOUSE_HOTKEY_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`btn-secondary btn-small ${config.secondary_hotkey === p.id ? "active" : ""}`}
+                        onClick={() => setConfig({ ...config, secondary_hotkey: p.id })}
+                        title={p.desc}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="field-hint">
+                    Dispare a gravação usando um botão extra do mouse (Mouse 4 / Mouse 5 laterais ou botão do meio)
+                    ou configure uma tecla alternativa do teclado. Funciona em paralelo ao atalho principal.
+                  </p>
+                </>
+              ) : (
+                <p className="field-hint">
+                  Configure uma tecla alternativa do teclado. Atalhos por botões laterais do mouse são suportados apenas no Windows.
+                </p>
+              )}
             </section>
 
             <section className="field" style={{ marginTop: "1.5rem" }}>
@@ -2334,8 +2394,61 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
               >
                 Abrir pasta do config
               </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => invoke("open_logs_folder")}
+              >
+                Abrir pasta de logs
+              </button>
             </div>
           </div>
+
+          {platformStatus && (
+            <div className="settings-card">
+              <h3 className="card-title">Diagnóstico do Ambiente</h3>
+              <p className="field-hint">
+                Informações de compatibilidade e inicialização dos recursos do sistema operacional.
+              </p>
+              <div className="platform-diag-grid">
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Sistema / Arquitetura</span>
+                  <span className="platform-diag-value">
+                    {platformStatus.distro_name || platformStatus.os} ({platformStatus.arch})
+                  </span>
+                </div>
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Sessão Gráfica</span>
+                  <span className="platform-diag-value">
+                    {platformStatus.session_type}
+                    {platformStatus.has_xwayland ? " (XWayland ativo)" : ""}
+                    {platformStatus.desktop_env ? ` • ${platformStatus.desktop_env}` : ""}
+                  </span>
+                </div>
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Bandeja (Tray)</span>
+                  <span className="platform-diag-value">{formatCap(platformStatus.tray)}</span>
+                </div>
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Atalhos Globais</span>
+                  <span className="platform-diag-value">{formatCap(platformStatus.global_hotkeys)}</span>
+                </div>
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Colagem Automática</span>
+                  <span className="platform-diag-value">{formatCap(platformStatus.auto_paste)}</span>
+                </div>
+                <div className="platform-diag-item">
+                  <span className="platform-diag-label">Overlay Flutuante</span>
+                  <span className="platform-diag-value">{formatCap(platformStatus.overlay)}</span>
+                </div>
+              </div>
+              {platformStatus.log_path && (
+                <p className="field-hint" style={{ marginTop: "0.75rem", wordBreak: "break-all" }}>
+                  Arquivo de log: <code>{platformStatus.log_path}</code>
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -2659,7 +2772,7 @@ function ModelPicker({
                   alert(`Falha ao abrir pasta de modelos: ${e}`);
                 }
               }}
-              title="Abre a pasta models no Windows Explorer para gerenciar ou colar arquivos .bin"
+              title="Abre a pasta de modelos no gerenciador de arquivos para gerenciar ou colar arquivos .bin"
             >
               <span>📁</span>
               <span>Abrir pasta de modelos</span>
@@ -2991,6 +3104,8 @@ interface HotkeyCaptureProps {
   placeholder?: string;
   /** Se fornecido, mostra um botão "Desativar" quando há um valor definido. */
   onClear?: () => void;
+  /** Combinações apenas de modificadores (ex: Ctrl+Super) são suportadas só no Windows. */
+  allowModifiersOnly?: boolean;
 }
 
 /**
@@ -3001,7 +3116,13 @@ interface HotkeyCaptureProps {
  * `Alt+Space`, `F9`. Só finaliza quando o usuário aperta uma tecla
  * não-modificadora (aí temos algo válido para registrar).
  */
-function HotkeyCapture({ value, onChange, placeholder, onClear }: HotkeyCaptureProps) {
+function HotkeyCapture({
+  value,
+  onChange,
+  placeholder,
+  onClear,
+  allowModifiersOnly = true,
+}: HotkeyCaptureProps) {
   const [capturing, setCapturing] = useState(false);
   // Ref para o handler ficar estável entre renders — o addEventListener/remove
   // precisa da mesma referência.
@@ -3058,7 +3179,7 @@ function HotkeyCapture({ value, onChange, placeholder, onClear }: HotkeyCaptureP
 
       // Já tínhamos 2+ modificadores simultâneos: a combinação que estava
       // pressionada até agora (incluindo o que acabou de soltar) é o alvo.
-      if (heldMods.size >= 2) {
+      if (allowModifiersOnly && heldMods.size >= 2) {
         onChange(formatModifierCombo(heldMods));
         setCapturing(false);
         return;
@@ -3082,7 +3203,7 @@ function HotkeyCapture({ value, onChange, placeholder, onClear }: HotkeyCaptureP
         console.error("falha ao restaurar atalho:", err)
       );
     };
-  }, [capturing, onChange]);
+  }, [capturing, onChange, allowModifiersOnly]);
 
   return (
     <div className="hotkey-capture">

@@ -20,6 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, Runtime};
 
 use crate::config::{OverlayConfig, OverlayPosition, SharedConfig, VisualIndicator};
+use crate::diag_log;
+#[cfg(not(target_os = "windows"))]
+use crate::platform::{self, DisplayServer};
 
 /// Flag para indicar se o overlay está ativo/visível no momento.
 static OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -123,7 +126,24 @@ pub fn init_overlay<R: Runtime>(window: &tauri::WebviewWindow<R>) {
             }
         }
     }
-    let _ = window.set_always_on_top(true);
+    if let Err(e) = window.set_always_on_top(true) {
+        diag_log::warn("overlay", &format!("Falha ao configurar always_on_top no overlay: {e}"));
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            let ds = platform::current_display_server();
+            if ds == DisplayServer::Wayland {
+                diag_log::info(
+                    "overlay",
+                    "Overlay inicializado em sessão Wayland (posicionamento e always-on-top dependem do compositor).",
+                );
+            } else {
+                diag_log::info("overlay", &format!("Overlay inicializado (sessão={}).", ds.as_str()));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        diag_log::info("overlay", "Overlay inicializado.");
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -269,11 +289,17 @@ fn show_overlay<R: Runtime>(app: &AppHandle<R>) {
 
     #[cfg(not(target_os = "windows"))]
     {
-        position_overlay(&window, cfg.position, cfg.scale);
-        let _ = window.set_always_on_top(true);
-        let _ = window.show();
-        position_overlay(&window, cfg.position, cfg.scale);
-        let _ = window.set_always_on_top(true);
+        if platform::current_display_server() == DisplayServer::Wayland {
+            // No Wayland, o compositor controla o posicionamento de janelas toplevel.
+            let _ = window.set_always_on_top(true);
+            let _ = window.show();
+        } else {
+            position_overlay(&window, cfg.position, cfg.scale);
+            let _ = window.set_always_on_top(true);
+            let _ = window.show();
+            position_overlay(&window, cfg.position, cfg.scale);
+            let _ = window.set_always_on_top(true);
+        }
     }
 }
 

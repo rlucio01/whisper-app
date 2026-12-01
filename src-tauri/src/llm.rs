@@ -101,7 +101,13 @@ impl LlmService {
             builder = builder.danger_accept_invalid_certs(true);
         }
 
-        let client = builder.build().expect("falha ao criar HTTP client do LLM");
+        let client = builder.build().unwrap_or_else(|e| {
+            crate::diag_log::error(
+                "llm",
+                &format!("Falha ao construir HTTP client customizado ({e}); usando cliente padrão."),
+            );
+            reqwest::blocking::Client::new()
+        });
 
         thread::spawn(move || llm_thread_loop(cmd_rx, app, config, client));
         Self { cmd_tx }
@@ -254,8 +260,12 @@ fn llm_thread_loop<R: Runtime>(
         // bloqueia — o usuário ainda vê o texto na UI e pode copiar manualmente.
         let target_hwnd = captured_active_app.as_ref().and_then(|a| a.target_hwnd);
         let pasted = match insert::paste_text(&final_text, target_hwnd) {
-            Ok(()) => {
+            Ok(insert::PasteOutcome::Pasted) => {
                 let _ = app.emit("text-inserted", ());
+                true
+            }
+            Ok(insert::PasteOutcome::CopiedOnly { reason }) => {
+                let _ = app.emit("text-copied-only", reason);
                 true
             }
             Err(e) => {

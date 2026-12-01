@@ -14,6 +14,7 @@ mod audio;
 pub mod audio_decode;
 mod commands;
 mod config;
+mod diag_log;
 mod hardware;
 mod history;
 mod hotkey;
@@ -21,6 +22,7 @@ mod insert;
 mod llm;
 mod modkey;
 mod models;
+mod platform;
 mod sound;
 mod system_audio;
 mod transcription;
@@ -34,6 +36,7 @@ pub mod parakeet;
 #[cfg(target_os = "windows")]
 mod parakeet_ffi;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{
@@ -43,29 +46,43 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
+/// Indica se o ícone na bandeja do sistema foi criado com sucesso nesta sessão.
+#[derive(Clone)]
+struct TrayAvailable(Arc<AtomicBool>);
+
 /// Mantém uma referência ao item de tradução do tray para que alterações
 /// feitas tanto pelo menu quanto pela tela de Configurações atualizem a marca.
 #[derive(Clone)]
 struct TranslationTrayItem(Arc<Mutex<Option<Box<dyn std::any::Any + Send>>>>);
 
-/// Grava panics em `crash.log` (mesma pasta do `config.json`) antes do
+/// Decide se a janela principal deve ficar visível no boot: se `start_minimized`
+/// estiver ativo mas o tray falhou, mostramos a janela para o usuário não ficar
+/// sem acesso ao app.
+fn should_show_main_on_boot(start_minimized: bool, tray_available: bool) -> bool {
+    !start_minimized || !tray_available
+}
+
+/// Decide se fechar a janela principal deve esconder pro tray em vez de encerrar.
+fn should_hide_main_on_close(tray_available: bool) -> bool {
+    tray_available
+}
+
+/// Grava panics em `crash.log` (pasta de dados do app) e no `stderr` antes do
 /// processo morrer. Sem isso, um panic em qualquer thread — incluindo o
 /// `setup()` — é invisível: o binário roda com `panic = "abort"` (ver
-/// Cargo.toml), então o processo inteiro some sem deixar rastro nenhum,
-/// nem no Event Viewer do Windows. Instalado como a primeira coisa em
-/// `run()`, antes de qualquer coisa que possa panicar.
+/// Cargo.toml), então o processo inteiro some sem deixar rastro nenhum.
 fn install_panic_hook() {
-    let log_path = std::env::var("APPDATA")
-        .map(|appdata| std::path::PathBuf::from(appdata).join("com.rlucio.whisperapp"));
+    let log_dir = diag_log::default_data_dir();
     std::panic::set_hook(Box::new(move |info| {
-        let Ok(dir) = &log_path else { return };
-        if std::fs::create_dir_all(dir).is_err() {
-            return;
-        }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        eprintln!("[PANIC] [{now}] {info}");
+        let Some(dir) = &log_dir else { return };
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -111,17 +128,63 @@ pub fn run() {
         // `setup` roda uma vez após o app inicializar. É o lugar canônico para
         // criar tray icons, subir threads de background, registrar atalhos etc.
         .setup(|app| {
+            let app_data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            diag_log::init(app_data_dir.clone());
+
+            let log_path_str = diag_log::log_file_path()
+                .map(|p| p.to_string_lossy().to_string());
+            let initial_platform = platform::PlatformStatus::detect_initial(log_path_str);
+
+            diag_log::info(
+                "boot",
+                &format!(
+                    "Whisper App v{} iniciando (os={}, arch={}, distro={}, session={}, xwayland={}, desktop={})",
+                    app.package_info().version,
+                    initial_platform.os,
+                    initial_platform.arch,
+                    initial_platform.distro_name.as_deref().unwrap_or("n/a"),
+                    initial_platform.session_type,
+                    initial_platform.has_xwayland,
+                    initial_platform.desktop_env.as_deref().unwrap_or("n/a"),
+                ),
+            );
+            #[cfg(target_os = "linux")]
+            {
+                let gdk_backend = std::env::var("GDK_BACKEND").unwrap_or_else(|_| "auto".to_string());
+                let dmabuf_dis = std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER")
+                    .unwrap_or_else(|_| "unset".to_string());
+                diag_log::info(
+                    "linux-env",
+                    &format!(
+                        "WAYLAND_DISPLAY={}, DISPLAY={}, GDK_BACKEND={}, WEBKIT_DISABLE_DMABUF_RENDERER={}",
+                        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+                        std::env::var_os("DISPLAY").is_some(),
+                        gdk_backend,
+                        dmabuf_dis
+                    ),
+                );
+            }
+
+            let shared_platform: platform::SharedPlatformStatus =
+                Arc::new(Mutex::new(initial_platform));
+            app.manage(shared_platform.clone());
+
             // Carrega config do disco (ou defaults se ainda não existe).
             // Um erro aqui é logado mas não fatal — seguimos com defaults.
             let mut loaded = config::load(app.handle()).unwrap_or_else(|e| {
-                eprintln!("[config] falha ao carregar, usando defaults: {:#}", e);
+                diag_log::warn("config", &format!("Falha ao carregar config, usando defaults: {:#}", e));
                 config::AppConfig::default()
             });
 
-            // Ativa inicialização com o Windows por padrão na primeira execução
+            // Ativa inicialização com o sistema por padrão na primeira execução
             if !loaded.autostart_initialized {
                 if let Err(e) = app.autolaunch().enable() {
-                    eprintln!("[autostart] falha ao registrar autostart padrão: {:#}", e);
+                    diag_log::warn("autostart", &format!("Falha ao registrar autostart padrão: {:#}", e));
+                } else {
+                    diag_log::info("autostart", "Autostart padrão habilitado.");
                 }
                 loaded.autostart_initialized = true;
                 let _ = config::save(app.handle(), &loaded);
@@ -131,21 +194,17 @@ pub fn run() {
             let shared_config: config::SharedConfig = Arc::new(Mutex::new(loaded));
             app.manage(shared_config.clone());
 
-            // State para o app em foco no último F9. O hotkey escreve, o LLM lê.
+            // State para o app em foco no último hotkey. O hotkey escreve, o LLM lê.
             let shared_active_app: active_app::SharedActiveApp =
                 Arc::new(Mutex::new(None));
             app.manage(shared_active_app);
 
-            // Flag compartilhado entre push-to-talk e hands-free — ver
-            // comentário no topo de hotkey.rs sobre por que é unificado.
+            // Flag compartilhado entre push-to-talk e hands-free.
             let shared_recording_active: hotkey::SharedRecordingActive =
                 Arc::new(Mutex::new(false));
             app.manage(shared_recording_active);
 
-            // Último texto formatado, usado pelo atalho "recolar última
-            // transcrição". Semeado com a entrada mais recente do histórico
-            // (se houver) — assim o atalho já funciona logo após o boot,
-            // sem precisar ditar algo primeiro nessa sessão.
+            // Último texto formatado, usado pelo atalho "recolar última transcrição".
             let last_transcript_seed = history::list(app.handle())
                 .ok()
                 .and_then(|list| list.into_iter().next())
@@ -154,59 +213,105 @@ pub fn run() {
                 Arc::new(Mutex::new(last_transcript_seed));
             app.manage(shared_last_transcript);
 
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."));
             let usage_tracker: usage::SharedUsage =
                 Arc::new(Mutex::new(usage::UsageTracker::load_or_new(&app_data_dir)));
             app.manage(usage_tracker);
 
             app.manage(meeting::MeetingService::spawn(app.handle().clone()));
-
-            // Sobe as threads de background e guarda os handles como state.
-            // Ordem importa (dependência entre serviços):
-            //   1. LlmService     (final da cadeia)
-            //   2. TranscriptionService (chama LlmService via state)
-            //   3. AudioService   (chama TranscriptionService via state)
             app.manage(llm::LlmService::spawn(app.handle().clone(), shared_config));
             app.manage(transcription::TranscriptionService::spawn(
                 app.handle().clone(),
             ));
             app.manage(audio::AudioService::spawn(app.handle().clone()));
+            diag_log::info("services", "Serviços de áudio, transcrição, LLM e reunião inicializados.");
 
+            let tray_flag = Arc::new(AtomicBool::new(false));
+            app.manage(TrayAvailable(tray_flag.clone()));
             app.manage(TranslationTrayItem(Arc::new(Mutex::new(None))));
-            build_tray(app)?;
-            hotkey::register(app.handle())?;
+
+            match build_tray(app) {
+                Ok(()) => {
+                    tray_flag.store(true, Ordering::SeqCst);
+                    diag_log::info("tray", "System tray inicializado com sucesso.");
+                }
+                Err(e) => {
+                    tray_flag.store(false, Ordering::SeqCst);
+                    let msg = format!(
+                        "System tray indisponível nesta sessão ({:#}). Fechar a janela principal encerrará o aplicativo.",
+                        e
+                    );
+                    diag_log::warn("tray", &msg);
+                    if let Ok(mut guard) = shared_platform.lock() {
+                        guard.tray = platform::FeatureCapability::unavailable(msg);
+                        guard.rebuild_warnings();
+                    }
+                }
+            }
+
+            // Registro de atalhos globais nunca deve encerrar o processo no boot.
+            let hotkey_report = hotkey::register(app.handle());
+            diag_log::info(
+                "boot",
+                &format!(
+                    "Estado dos atalhos no boot: registrados={}, falhas={}",
+                    hotkey_report.registered_count,
+                    hotkey_report.failed.len()
+                ),
+            );
 
             if let Some(overlay) = app.get_webview_window("overlay") {
                 visual::init_overlay(&overlay);
+            } else {
+                diag_log::warn("overlay", "Janela 'overlay' não encontrada no startup.");
+                if let Ok(mut guard) = shared_platform.lock() {
+                    guard.overlay = platform::FeatureCapability::unavailable(
+                        "A janela flutuante de status não foi criada pelo runtime gráfico.",
+                    );
+                    guard.rebuild_warnings();
+                }
             }
 
             // A janela principal nasce escondida (`"visible": false` no
-            // tauri.conf.json) para não piscar antes de sabermos se o
-            // usuário quer o boot direto na bandeja. Mostramos aqui, a
-            // menos que `start_minimized` esteja ligado.
-            if !start_minimized {
+            // tauri.conf.json). Se `start_minimized` estiver ligado mas o tray
+            // não pôde ser criado, exibimos a janela mesmo assim.
+            let tray_ok = tray_flag.load(Ordering::SeqCst);
+            if should_show_main_on_boot(start_minimized, tray_ok) {
+                if start_minimized && !tray_ok {
+                    diag_log::warn(
+                        "boot",
+                        "start_minimized ignorado porque o system tray não está disponível.",
+                    );
+                }
                 show_main_window(app.handle());
             }
             Ok(())
         })
-        // Interceptar o fechamento da janela: em vez de encerrar o app,
-        // apenas escondemos — o app continua rodando no tray e o hotkey
-        // continua ativo. Para sair de verdade, o usuário usa o menu do tray.
-        // Só aplicamos isso à janela "main" — o overlay tem seu próprio ciclo
-        // de vida controlado pelo módulo `visual`.
+        // Interceptar o fechamento da janela: quando o tray está disponível,
+        // apenas escondemos — o app continua rodando no tray. Sem tray,
+        // permitimos o fechamento normal da janela principal para o usuário não
+        // perder o controle do processo.
         .on_window_event(|window, event| {
-            if window.label() == "main" || window.label() == "overlay" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "overlay" {
                     let _ = window.hide();
                     api.prevent_close();
+                } else if window.label() == "main" {
+                    let tray_ok = window
+                        .app_handle()
+                        .try_state::<TrayAvailable>()
+                        .map(|t| t.0.load(Ordering::SeqCst))
+                        .unwrap_or(true);
+                    if should_hide_main_on_close(tray_ok) {
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_version,
+            commands::get_platform_status,
+            commands::open_logs_folder,
             commands::get_config,
             commands::save_config,
             commands::open_config_folder,
@@ -399,12 +504,34 @@ pub fn update_tray_status<R: tauri::Runtime>(
     Ok(())
 }
 
+/// Gera um ícone simples caso `default_window_icon()` não esteja disponível.
+fn make_fallback_tray_icon() -> tauri::image::Image<'static> {
+    const SIZE: u32 = 32;
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for y in 4..28 {
+        for x in 4..28 {
+            let idx = ((y * SIZE + x) * 4) as usize;
+            rgba[idx] = 240;
+            rgba[idx + 1] = 240;
+            rgba[idx + 2] = 240;
+            rgba[idx + 3] = 255;
+        }
+    }
+    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+}
+
 /// Cria o ícone da bandeja com menu de contexto e handlers de clique.
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = create_tray_menu(app.handle(), None)?;
+    let icon = app
+        .default_window_icon()
+        .map(|i| {
+            tauri::image::Image::new_owned(i.rgba().to_vec(), i.width(), i.height())
+        })
+        .unwrap_or_else(make_fallback_tray_icon);
 
     TrayIconBuilder::with_id("main-tray")
-        .icon(app.default_window_icon().unwrap().clone())
+        .icon(icon)
         .tooltip("Whisper App")
         .menu(&menu)
         // No Windows a convenção é: clique esquerdo abre a janela, clique
@@ -503,5 +630,24 @@ fn show_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boot_visibility_shows_window_when_tray_unavailable() {
+        assert!(should_show_main_on_boot(false, true));
+        assert!(!should_show_main_on_boot(true, true));
+        assert!(should_show_main_on_boot(true, false));
+        assert!(should_show_main_on_boot(false, false));
+    }
+
+    #[test]
+    fn close_behavior_hides_only_when_tray_available() {
+        assert!(should_hide_main_on_close(true));
+        assert!(!should_hide_main_on_close(false));
     }
 }

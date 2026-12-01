@@ -141,6 +141,12 @@ pub fn detect() -> Option<ActiveApp> {
 
 #[cfg(target_os = "linux")]
 pub fn detect() -> Option<ActiveApp> {
+    if crate::platform::current_display_server() != crate::platform::DisplayServer::X11 {
+        return None;
+    }
+    if !crate::platform::command_exists("xdotool") {
+        return None;
+    }
     let output = std::process::Command::new("xdotool")
         .args(["getwindowfocus", "getwindowname"])
         .output()

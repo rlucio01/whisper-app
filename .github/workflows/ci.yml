@@ -111,3 +111,75 @@ jobs:
         run: |
           cd src-tauri
           cargo test --lib -- --nocapture
+
+  # -------------------------------------------------------------
+  # Job 3: Validação do Backend no Linux (Ubuntu)
+  # Garante que módulos/abstrações Linux (Wayland/X11) compilam e passam nos testes.
+  # -------------------------------------------------------------
+  backend-linux:
+    name: Backend Linux (Rust Check & Tests)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v5
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Instalar dependências npm
+        run: npm ci
+
+      - name: Instalar Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache de compilação do Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Instalar dependências de sistema (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libasound2-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libx11-dev \
+            cmake \
+            ninja-build \
+            clang
+
+      - name: Preparar recurso dummy do Windows para o tauri-build
+        run: |
+          mkdir -p src-tauri/windows
+          touch src-tauri/windows/vc_redist.x64.exe
+
+      - name: Checagem de compilação Rust Linux (cargo check)
+        env:
+          CMAKE_GENERATOR: "Ninja"
+          GGML_NATIVE: "OFF"
+          GGML_AVX: "ON"
+          GGML_AVX2: "OFF"
+          GGML_AVX512: "OFF"
+          GGML_FMA: "OFF"
+        run: |
+          cd src-tauri
+          cargo check
+
+      - name: Executar testes unitários Rust Linux (cargo test)
+        env:
+          CMAKE_GENERATOR: "Ninja"
+          GGML_NATIVE: "OFF"
+          GGML_AVX: "ON"
+          GGML_AVX2: "OFF"
+          GGML_AVX512: "OFF"
+          GGML_FMA: "OFF"
+        run: |
+          cd src-tauri
+          cargo test --lib -- --nocapture

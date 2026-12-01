@@ -1,25 +1,19 @@
-Esta versão introduz o suporte completo ao modelo de última geração NVIDIA Parakeet-TDT 0.6B v3 para diarização acústica avançada de oradores, processamento direto de reuniões a partir de links da web (YouTube, Teams, Zoom, Drive, Loom), refinamento inteligente de atas com IA sem necessidade de regravação e melhorias substanciais na extração de mídias online.
+Esta versão corrige a inicialização abrupta (`SIGABRT`) do Whisper App no Linux Desktop (com foco em Ubuntu 26.04 LTS, GNOME e Wayland), implementa degradação graciosa para recursos dependentes de X11/bandeja, adiciona diagnósticos estruturados e revisa o empacotamento `.deb` mantendo o funcionamento completo no Windows e macOS.
 
 ---
 
-### O que há de novo na v1.3.0:
+### O que há de novo na v1.4.2:
 
-- **Motor NVIDIA Parakeet-TDT 0.6B v3 (Diarização de Oradores Offline)**:
-  - Integração do modelo FastConformer da NVIDIA com arquitetura Token-and-Duration Transducer (TDT) e runtime ONNX (`sherpa-onnx`).
-  - Identificação de mudanças acústicas de orador via token especial (`<|spkchange|>`) e alinhamento temporal de alta precisão em 25 idiomas.
-  - Seletor do motor de reconhecimento (Whisper vs NVIDIA Parakeet) disponível nas telas de Transcrição e Reuniões Inteligentes.
-  - Gerenciamento de download transparente e monitoramento de progresso diretamente nas Configurações.
+- **Correção de Crash na Inicialização no Linux (`SIGABRT`)**:
+  - Atalho padrão ajustado por plataforma (`F9` em Linux/macOS, mantendo `Ctrl+Super` no Windows) e fallback automático seguro no boot para configurações herdadas.
+  - Inicialização resiliente de bandeja do sistema (`tray`), atalhos globais, overlay flutuante e clientes HTTP: falhas de recursos opcionais não derrubam mais o aplicativo.
+  - Hook de panic cross-platform gravando no `stderr` e em `crash.log` no diretório de dados do sistema.
 
-- **Processamento de Reuniões a partir de Links da Web**:
-  - Nova aba "Link da Web" na tela de Reuniões para colar URLs do YouTube, Google Drive, Microsoft Teams, Zoom ou Loom.
-  - Extração imediata apenas do fluxo de áudio diretamente da nuvem, gerando a ata estruturada com resumo executivo, decisões e plano de ações em segundos.
-  - Botão de atalho "Gerar Ata de Reunião" também na tela de transcrição rápida de mídias online.
+- **Compatibilidade Explícita com Wayland e X11**:
+  - Detecção automática da sessão gráfica (`wayland`, `x11`, `headless`) e exibição de aviso claro e dispensável na tela inicial apenas quando há limitações reais na sessão.
+  - No Wayland, a cópia para a área de transferência prioriza `wl-copy` (com fallback XWayland) sem sobrescrever o clipboard com o valor anterior, exibindo instrução clara de `Ctrl+V`.
+  - Comportamento completo de atalhos globais, overlay e colagem automática preservado no X11, Windows e macOS.
 
-- **Refinamento de Oradores com IA (Sem Regravar)**:
-  - Novo botão "Refinar Oradores" na visualização de atas salvas para reanalisar dinâmicas de conversas e alternâncias de falas com novos contextos.
-  - Chips de contexto de 1 clique ("Palco com 3 oradores", "Entrevista", "Reunião de equipe") para guiar a IA na identificação precisa de perguntas, respostas e intervenções.
-  - Segmentação fina de áudio baseada em pontuações interrogativas/exclamativas e pausas acústicas.
-
-- **Resiliência e Correção no Download de Mídias Web**:
-  - Simulação de cabeçalho de navegador Desktop moderno (Chrome) e retentativas automáticas no `yt-dlp` para evitar bloqueios antibot no TikTok e plataformas similares.
-  - Preservação estrita de caminhos de arquivos contendo acentos, caracteres estendidos e emojis via codificação UTF-8 hexadecimal.
+- **Diagnósticos e Empacotamento `.deb`**:
+  - Novo arquivo `app.log` com rotação automática e dados técnicos de ambiente (sem conteúdo transcrito, chaves de API ou títulos de janela) e nova seção **Diagnóstico do Ambiente** em Configurações.
+  - Dependências `.deb` atualizadas para Ubuntu 22.04, 24.04 e 26.04 (`libgtk-3-0t64 | libgtk-3-0`, `libasound2t64 | libasound2`, `libssl3t64 | libssl3`) com recomendações para `libayatana-appindicator3-1`, `wl-clipboard`, `zenity` e `xdotool`.
