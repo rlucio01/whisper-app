@@ -128,7 +128,7 @@ winget upgrade rlucio01.WhisperApp
 
 #### Opcao B: Instalador Manual (.exe ou .msi)
 
-1. Baixe o instalador `whisper_app_1.0.0_x64-setup.exe` (ou `whisper_app_1.0.0_x64_en-US.msi`) na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+1. Baixe o instalador `whisper_app_1.4.2_x64-setup.exe` (ou `whisper_app_1.4.2_x64_en-US.msi`) na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 2. Execute o instalador baixado e siga as instrucoes na tela.
 3. Abra o Whisper App pelo Menu Iniciar.
 
@@ -136,24 +136,35 @@ winget upgrade rlucio01.WhisperApp
 
 ### Linux (Ubuntu, Debian e derivados)
 
-Para distribuicoes baseadas em Debian (Ubuntu, Linux Mint, Pop!_OS, Zorin OS):
+Para distribuicoes baseadas em Debian (Ubuntu 22.04/24.04/26.04, Linux Mint, Pop!_OS, Zorin OS):
 
-#### Passo 1: Baixar o pacote .deb
+#### Opcao A: Instalacao rapida em 1 comando (Recomendado)
 
-Baixe o arquivo `whisper_app_1.0.0_amd64.deb` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
-
-#### Passo 2: Instalar o pacote
-
-Abra o terminal na pasta onde fez o download e execute:
+Abra o terminal e execute:
 
 ```bash
-sudo dpkg -i whisper_app_1.0.0_amd64.deb
-sudo apt-get install -f
+curl -fsSL https://raw.githubusercontent.com/rlucio01/whisper-app/main/scripts/install-ubuntu.sh | bash
 ```
 
-*(O comando `apt-get install -f` garante que quaisquer bibliotecas do sistema necessarias, como webkit2gtk e alsa, sejam instaladas automaticamente).*
+Ou, se preferir baixar e instalar diretamente sem executar script remoto:
 
-#### Passo 3: Executar
+```bash
+DEB_URL=$(curl -fsSL https://api.github.com/repos/rlucio01/whisper-app/releases/latest | grep 'browser_download_url.*amd64\.deb"' | cut -d '"' -f 4 | head -n 1) && curl -fL -o /tmp/whisper_app.deb "$DEB_URL" && sudo apt update && sudo apt install -y /tmp/whisper_app.deb && rm -f /tmp/whisper_app.deb
+```
+
+#### Opcao B: Instalacao manual do pacote .deb
+
+1. Baixe o arquivo `whisper_app_1.4.2_amd64.deb` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+2. Abra o terminal na pasta onde fez o download e execute:
+
+```bash
+sudo apt update
+sudo apt install ./whisper_app_1.4.2_amd64.deb
+```
+
+*(O comando `apt install ./arquivo.deb` instala automaticamente as bibliotecas necessarias e recomendadas, como `libwebkit2gtk-4.1-0`, `libayatana-appindicator3-1` e `wl-clipboard`).*
+
+#### Executar
 
 Abra o menu de aplicativos do seu sistema e procure por **Whisper App**, ou digite no terminal:
 
@@ -169,14 +180,14 @@ O formato AppImage roda diretamente sem necessidade de instalacao em qualquer di
 
 #### Passo 1: Baixar o .AppImage
 
-Baixe o arquivo `whisper_app_1.0.0_amd64.AppImage` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+Baixe o arquivo `whisper_app_1.4.2_amd64.AppImage` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 
 #### Passo 2: Conceder permissao de execucao
 
 Abra o terminal e execute:
 
 ```bash
-chmod +x whisper_app_1.0.0_amd64.AppImage
+chmod +x whisper_app_1.4.2_amd64.AppImage
 ```
 
 Ou clique com o botao direito no arquivo, va em **Propriedades -> Permissoes** e marque a opcao **Permitir execucao do arquivo como programa**.
@@ -186,11 +197,13 @@ Ou clique com o botao direito no arquivo, va em **Propriedades -> Permissoes** e
 Execute com um duplo clique no arquivo ou via terminal:
 
 ```bash
-./whisper_app_1.0.0_amd64.AppImage
+./whisper_app_1.4.2_amd64.AppImage
 ```
 
-> **Dica para usuarios Linux (X11 vs Wayland):**
-> Em sessoes X11, os atalhos globais e a colagem automatica funcionam imediatamente. Em sessoes Wayland (padrao em versoes recentes do GNOME e Ubuntu), certifique-se de que o gerenciador de janelas permita atalhos globais para aplicativos em segundo plano nas configuracoes de acessibilidade do sistema.
+> **Compatibilidade Linux (X11 vs Wayland):**
+> - **X11**: atalhos globais (padrao `F9`), indicador flutuante, bandeja e colagem automatica (`Ctrl+V`) funcionam normalmente.
+> - **Wayland** (padrao no Ubuntu/GNOME recente): o aplicativo inicia com degradacao graciosa e aviso contextual na tela inicial. A gravacao pela interface (ou atalho local com a janela em foco), transcricao e copia para a area de transferencia funcionam normalmente (cole no aplicativo destino com `Ctrl+V`).
+> - **Logs de diagnostico**: gravados em `~/.local/share/com.rlucio.whisperapp/app.log` (e visiveis em **Configuracoes -> Atualizacoes -> Diagnostico do Ambiente**).
 
 ---
 
@@ -200,7 +213,7 @@ O Whisper App possui suporte nativo para computadores Apple (M1, M2, M3, M4 e pr
 
 #### Passo 1: Baixar a imagem .dmg
 
-Baixe o instalador `whisper_app_1.0.0_aarch64.dmg` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
+Baixe o instalador `whisper_app_1.4.2_aarch64.dmg` na [pagina de Releases](https://github.com/rlucio01/whisper-app/releases/latest).
 
 #### Passo 2: Instalar no sistema
 
@@ -272,7 +285,7 @@ Na primeira utilização, acesse Configurações para definir:
    Groq (cloud, mais rápido).
 3. Se optar pelo modo local: faça o download do modelo desejado (o modelo Small é o
    padrão recomendado para uso diário em CPU ou GPU).
-4. O **atalho global principal** padrão é `Ctrl+Windows` (no Windows) ou `Cmd+Option` (no macOS). É possível também configurar um **atalho secundário** (com suporte aos botões laterais do mouse no Windows ou combinação alternativa de teclado) e um **atalho para alternar tradução** (padrão `F10`).
+4. O **atalho global principal** padrão é `Ctrl+Windows` (no Windows) ou `F9` (no Linux e macOS). É possível também configurar um **atalho secundário** (com suporte aos botões laterais do mouse no Windows ou combinação alternativa de teclado) e um **atalho para alternar tradução** (padrão `F10`).
 5. O aplicativo vem configurado para **iniciar com o sistema operacional** por padrão (opção ajustável nas configurações).
 6. (Opcional) Dicionário pessoal, regras de substituição "De -> Para", modo hands-free, microfone específico, etc.
 
@@ -338,13 +351,13 @@ Gera os instaladores `.msi` e `.exe` assinados em `src-tauri/target/release/bund
 O repositório conta com uma esteira completa de testes unitários e CI contínuo para prevenir regressões:
 
 ```powershell
-npm test                # Executa os 27 testes unitários do Frontend (Vitest)
-.\scripts\dev.ps1 test  # Executa os 11 testes unitários do Backend (Cargo test)
+npm test                # Executa os 30 testes unitários do Frontend (Vitest)
+.\scripts\dev.ps1 test  # Executa os 31 testes unitários do Backend (Cargo test)
 npm run test:all        # Validação completa: tipagem (tsc) + Frontend + Backend
 npm run check           # Checagem estática de sintaxe e tipos (TypeScript + Rust)
 ```
 
-Cada `push` para as branches principais dispara automaticamente o workflow de CI no GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), validando o frontend no Ubuntu e o backend no Windows.
+Cada `push` para as branches principais dispara automaticamente o workflow de CI no GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), validando o frontend no Ubuntu e o backend no Windows e Linux.
 
 ## Estrutura do projeto
 
@@ -362,6 +375,7 @@ src-tauri/src/         - Lógica de backend em Rust:
   ├── audio_decode     - decodificação pura em Rust de MP3, OGG, WAV, FLAC, M4A/AAC
   ├── commands         - comandos Tauri invocáveis pelo frontend
   ├── config           - configurações persistentes em JSON e auto-save
+  ├── diag_log         - logs diagnósticos (app.log e crash.log) sem dados sensíveis
   ├── dictionary       - vocabulário pessoal, regras de substituição e frequência
   ├── gpu_runtime      - gerenciamento de execução em GPU e CPU
   ├── hardware         - detecção de GPUs instaladas via DXGI
@@ -373,11 +387,13 @@ src-tauri/src/         - Lógica de backend em Rust:
   ├── meeting          - serviço de reunião ao vivo (WASAPI thread-safe), diarização e atas
   ├── models           - download e gerenciamento dos modelos do Whisper
   ├── modkey           - hook Win32 de baixo nível para modificadores e botões do mouse
+  ├── platform         - detecção de sessão Linux (Wayland/X11) e capacidades
   ├── sound            - efeitos sonoros de início, término e alternância de tradução
   ├── system_audio     - gerenciamento e pausa do áudio do sistema
   ├── transcription    - whisper.cpp local e integração cloud (OpenAI/Groq)
   └── visual           - overlay flutuante, indicador na bandeja e badge de update
 scripts/dev.ps1        - script para configuração do ambiente e execução
+scripts/install-ubuntu.sh - instalador rápido do pacote .deb mais recente no Ubuntu/Debian
 scripts/make-latest-json.ps1 - geração do manifesto para atualização automática
 CLAUDE.md              - notas de arquitetura e diretrizes para desenvolvimento
 ```
