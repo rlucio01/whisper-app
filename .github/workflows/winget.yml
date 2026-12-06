@@ -1,0 +1,27 @@
+name: Publish to WinGet
+
+on:
+  workflow_run:
+    workflows: ["Release Multiplataforma (Windows, Linux, macOS)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: "Release tag to publish to winget (e.g. v0.5.0)"
+        required: true
+        type: string
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: vedantmgoyal9/winget-releaser@main
+        with:
+          identifier: rlucio01.WhisperApp
+          installers-regex: '_x64-setup\.exe$'
+          release-tag: ${{ inputs.release-tag || github.event.workflow_run.head_branch }}
+          token: ${{ secrets.WINGET_TOKEN }}
