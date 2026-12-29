@@ -1,7 +1,7 @@
 //! Formatação (+ tradução opcional) do texto transcrito via API de LLM.
 //!
 //! Suporta seis providers, escolhidos pelo `provider` do config:
-//!   - **OpenAI** (`gpt-4o-mini` por padrão) — Chat Completions API
+//!   - **OpenAI** (`gpt-6-luna` por padrão) — Chat Completions API
 //!   - **Anthropic** (`claude-haiku-4-5` por padrão) — Messages API
 //!   - **OpenRouter** — gateway com centenas de modelos, API compatível OpenAI
 //!   - **Groq** — inferência ultra-rápida (LPU), API compatível OpenAI
@@ -348,9 +348,15 @@ fn call_openai_compatible<R: Runtime>(
 ) -> Result<String> {
     let system_prompt = build_system_prompt(cfg, active_app);
 
+    let model_name = cfg.active_model();
+    let is_openai_new = is_openai_reasoning_model(cfg.provider, model_name);
+    let is_openai_gpt6 = cfg.provider == LlmProvider::Openai && model_name.starts_with("gpt-6");
+
     let body = OpenaiRequest {
-        model: cfg.active_model(),
-        max_tokens: MAX_TOKENS,
+        model: model_name,
+        max_tokens: if is_openai_new { None } else { Some(MAX_TOKENS) },
+        max_completion_tokens: if is_openai_new { Some(MAX_TOKENS) } else { None },
+        reasoning_effort: if is_openai_gpt6 { Some("none") } else { None },
         messages: vec![
             OpenaiMessage {
                 role: "system",
@@ -588,9 +594,16 @@ pub fn call_llm_custom<R: Runtime>(
                 _ => unreachable!(),
             };
 
+            let model_name = cfg.active_model();
+            let is_openai_new = is_openai_reasoning_model(cfg.provider, model_name);
+            let is_openai_gpt6 =
+                cfg.provider == LlmProvider::Openai && model_name.starts_with("gpt-6");
+
             let body = OpenaiRequest {
-                model: cfg.active_model(),
-                max_tokens,
+                model: model_name,
+                max_tokens: if is_openai_new { None } else { Some(max_tokens) },
+                max_completion_tokens: if is_openai_new { Some(max_tokens) } else { None },
+                reasoning_effort: if is_openai_gpt6 { Some("none") } else { None },
                 messages: vec![
                     OpenaiMessage {
                         role: "system",
@@ -857,10 +870,26 @@ fn context_hint_for(app: &ActiveApp) -> Option<String> {
 
 // ---------- Tipos do JSON: OpenAI Chat Completions ----------
 
+fn is_openai_reasoning_model(provider: LlmProvider, model: &str) -> bool {
+    if provider != LlmProvider::Openai {
+        return false;
+    }
+    let m = model.trim().to_ascii_lowercase();
+    m.starts_with("gpt-5")
+        || m.starts_with("gpt-6")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+}
+
 #[derive(Serialize)]
 struct OpenaiRequest<'a> {
     model: &'a str,
-    max_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
     messages: Vec<OpenaiMessage<'a>>,
 }
 
@@ -1045,8 +1074,9 @@ pub fn test_api_key_connection(provider: &str, api_key: &str) -> Result<String> 
         }
         "openai" => {
             let body = serde_json::json!({
-                "model": "gpt-4o-mini",
-                "max_tokens": 5,
+                "model": "gpt-6-luna",
+                "max_completion_tokens": 16,
+                "reasoning_effort": "none",
                 "messages": [{"role": "user", "content": "ping"}]
             });
             let resp = client

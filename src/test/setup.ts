@@ -13,7 +13,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         groq_api_key: "",
         gemini_api_key: "",
         xai_api_key: "",
-        llm_model: "gpt-4o-mini",
+        llm_model: "gpt-6-luna",
         custom_words: [],
         replacements: [],
         device_selection: "auto",

@@ -5,7 +5,7 @@
 //!     escolhido em `config.whisper_model` (tiny/base/small/medium/large-turbo);
 //!     o arquivo é baixado pela UI de settings.
 //!   - **OpenAI Cloud** — API `POST /v1/audio/transcriptions` com o modelo
-//!     `whisper-1`. Envia o WAV como multipart/form-data. Depende da
+//!     `gpt-transcribe`. Envia o WAV como multipart/form-data. Depende da
 //!     `openai_api_key` do config.
 //!   - **Groq Cloud** — mesmo formato de request (a API do Groq é compatível
 //!     com a da OpenAI), mas roda `whisper-large-v3-turbo` em LPU — bem mais
@@ -40,9 +40,9 @@ use crate::visual;
 /// Sample rate exigido pelo whisper.cpp local.
 const WHISPER_SAMPLE_RATE: u32 = 16_000;
 
-/// Endpoint da OpenAI Whisper API. Modelo `whisper-1` é o único público.
+/// Endpoint da OpenAI Audio Transcriptions API.
 const OPENAI_ENDPOINT: &str = "https://api.openai.com/v1/audio/transcriptions";
-const OPENAI_MODEL: &str = "whisper-1";
+const OPENAI_MODEL: &str = "gpt-transcribe";
 
 /// Endpoint do Groq — compatível com o formato multipart da OpenAI.
 /// `whisper-large-v3-turbo` é o melhor custo/latência do catálogo deles

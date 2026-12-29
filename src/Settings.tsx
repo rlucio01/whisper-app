@@ -223,12 +223,10 @@ interface CuratedModel {
  *  Novos modelos sempre podem ser digitados via opção "personalizado". */
 const CURATED_MODELS: Record<Provider, CuratedModel[]> = {
   openai: [
-    { id: "gpt-4o-mini", label: "gpt-4o-mini (Mais barato • Recomendado)" },
-    { id: "gpt-4o", label: "gpt-4o (Mais inteligente • Alto desempenho)" },
+    { id: "gpt-6-luna", label: "gpt-6-luna (Padrão • Recomendado)" },
     { id: "o3-mini", label: "o3-mini (Raciocínio rápido • Custo-benefício)" },
     { id: "o1-mini", label: "o1-mini (Raciocínio avançado rápido)" },
     { id: "o1", label: "o1 (Raciocínio profundo)" },
-    { id: "gpt-4.5-preview", label: "gpt-4.5-preview (Mais recente • Alta escala)" },
   ],
   groq: [
     { id: "openai/gpt-oss-20b", label: "openai/gpt-oss-20b (Mais rápido • Econômico • Recomendado)" },
@@ -1625,7 +1623,7 @@ export default function Settings({ onBack: _onBack, updater, initialTab = "audio
                     }
                   />
                   <p className="field-hint">
-                    O áudio é enviado para a API do OpenAI Whisper (<code>whisper-1</code>).
+                    O áudio é enviado para a API de transcrição da OpenAI (<code>gpt-transcribe</code>).
                   </p>
                 </section>
               )}

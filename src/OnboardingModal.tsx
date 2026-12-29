@@ -298,7 +298,7 @@ export default function OnboardingModal({
                 </div>
                 <p className="option-desc">
                   Ideal se você já possui conta com créditos pagos na OpenAI e deseja
-                  usar modelos como o <code>gpt-4o-mini</code>.
+                  usar modelos como o <code>gpt-6-luna</code>.
                 </p>
               </div>
 

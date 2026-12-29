@@ -26,7 +26,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// Modelos padrão para cada provider. Trocar aqui muda o default para novos
 /// users; users existentes mantêm o que estiver salvo no `config.json`.
-const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
+const DEFAULT_OPENAI_MODEL: &str = "gpt-6-luna";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-3-5-haiku-20241022";
 const DEFAULT_OPENROUTER_MODEL: &str = "openai/gpt-4o-mini";
 const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-20b";
@@ -55,7 +55,7 @@ pub enum LlmProvider {
 pub enum TranscriptionProvider {
     /// Whisper.cpp local — offline, sem enviar áudio pra fora.
     Local,
-    /// OpenAI Whisper API (whisper-1) — mais preciso, mas depende de rede
+    /// OpenAI Transcription API (gpt-transcribe) — mais preciso, mas depende de rede
     /// e da chave da OpenAI. Envia o áudio pro servidor da OpenAI.
     OpenaiCloud,
     /// Groq Whisper API (whisper-large-v3-turbo) — mesmo formato de request
@@ -271,7 +271,7 @@ pub struct AppConfig {
     pub xai_api_key: String,
 
     /// Modelo a usar. **Deve corresponder ao provider ativo**:
-    ///   - OpenAI: "gpt-4o-mini", "gpt-4o", "gpt-5", etc.
+    ///   - OpenAI: "gpt-6-luna", "o3-mini", "o1", etc.
     ///   - Anthropic: "claude-haiku-4-5-20251001", "claude-sonnet-4-6", etc.
     ///   - OpenRouter: "openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", etc.
     ///   - Groq: "openai/gpt-oss-120b", "openai/gpt-oss-20b", etc.
