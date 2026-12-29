@@ -144,10 +144,13 @@ gh release edit vX.Y.Z --title "whisper_app vX.Y.Z" --notes-file release_notes.m
 
 ---
 
-## 7. (Opcional) Publicação no WinGet
+## 7. Publicação no WinGet
 
-Após a release ser gerada no GitHub:
+A publicação no `microsoft/winget-pkgs` (`rlucio01.WhisperApp`) é automática via `.github/workflows/winget.yml` (`vedantmgoyal9/winget-releaser@main`) sempre que `.github/workflows/release.yml` conclui uma tag `v*` com sucesso.
+
+- Confira se o PR aberto automaticamente inclui `ReleaseNotesUrl` (garantido pelo `generate_release_notes: true` em `.github/workflows/release.yml`), `Publisher: rlucio`, `PackageName: whisper_app` e `PrivacyUrl` para `PRIVACY.md`.
+- Como fallback manual (ou se precisar reenviar uma versão específica):
 ```powershell
-.\scripts\submit-winget.ps1 -Version "1.1.0"
+.\scripts\submit-winget.ps1 -Version "1.4.5"
 ```
 Isso baixa os instaladores recém-lançados, gera os manifestos do Windows Package Manager e abre o Pull Request no repositório `microsoft/winget-pkgs`.

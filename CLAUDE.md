@@ -213,8 +213,8 @@ Gerenciados via interface ou armazenados em `%APPDATA%\com.rlucio.whisperapp\mod
 
 ## Auto-update e Releases
 
-- Releases no GitHub precisam seguir o padrão de título: `whisper_app v<versão>` (exemplo: `whisper_app v0.4.12`).
-- As notas de release são passadas no parâmetro `--notes`.
+- Releases no GitHub precisam seguir o padrão de título: `whisper_app v<versão>` (exemplo: `whisper_app v1.4.5`), configurado automaticamente em `.github/workflows/release.yml` (`name: whisper_app ${{ github.ref_name }}`).
+- O workflow mantém `generate_release_notes: true` para garantir `ReleaseNotesUrl` no WinGet; após a publicação, revise o corpo em português sem iniciar com `#` ou `##` (regra anti-cabeçalho duplo em `.agents/skills/release/SKILL.md`).
 - Assets obrigatórios: instalador NSIS `.exe`, assinatura `.sig`, instalador MSI `.msi`, assinatura `.msi.sig` e manifesto `latest.json`.
 - Geração de manifesto: `.\scripts\make-latest-json.ps1 -Notes "..."`.
 
@@ -312,8 +312,9 @@ winget/manifests/r/rlucio01/WhisperApp/<versão>/
 - **Fork:** https://github.com/rlucio01/winget-pkgs
 - **Repositório oficial:** https://github.com/microsoft/winget-pkgs
 - **Manifests path:** `manifests/r/rlucio01/WhisperApp/`
-- **PR ativa (v0.4.18 standalone):** https://github.com/microsoft/winget-pkgs/pull/449091 (100% dos checks de validação aprovados)
-- **PR anterior arquivada (v0.4.17):** https://github.com/microsoft/winget-pkgs/pull/437785
+- **Workflow automático:** `.github/workflows/winget.yml` (dispara após `.github/workflows/release.yml` via `winget-releaser`)
+- **PR ativa (v1.4.5):** https://github.com/microsoft/winget-pkgs/pull/520814
+- **PRs anteriores:** `#449091` (v0.4.18, mergeado), `#498778` (v1.4.4, fechado como substituído por `#520814`), `#437785` (v0.4.17, arquivada)
 
 ### Aviso importante sobre YAML
 
